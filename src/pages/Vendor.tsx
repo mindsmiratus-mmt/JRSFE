@@ -479,6 +479,11 @@ export const Vendor = () => {
               <CommonTable
                 columns={[
                   {
+                    key: "id",
+                    label: "Vendor ID",
+                    render: (row: any) => <span className="font-mono text-gray-700 whitespace-nowrap">{row.id}</span>,
+                  },
+                  {
                     key: "name",
                     label: "Vendor Name",
                     sortable: true,
@@ -585,7 +590,10 @@ export const Vendor = () => {
                                   <div className="font-bold text-gray-900 line-clamp-1 text-lg" title={r.name}>
                                       {r.name}
                                   </div>
-                                  <div className="flex gap-2 items-center mt-1">
+                                  <div className="flex flex-wrap gap-2 items-center mt-1">
+                                      <span className="bg-gray-100 text-gray-700 px-2 py-0.5 rounded-full text-[10px] font-semibold tracking-wider font-mono" title="Vendor ID">
+                                          ID {r.id}
+                                      </span>
                                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider ${r.isActive ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"}`}>
                                           {r.isActive ? "Active" : "Inactive"}
                                       </span>
