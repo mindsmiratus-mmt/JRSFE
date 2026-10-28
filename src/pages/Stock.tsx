@@ -33,8 +33,8 @@ import {
   useDeleteStockEntry,
   useStockEntryTemplate,
   useStockEntryExport,
-  useStockEntryImport,
 } from "@/hooks/useStockEntry";
+import { StockImportDialog } from "@/components/forms/Stock-Entry/StockImportDialog";
 import { useShops } from "@/hooks/useShop";
 import { DateInput } from "@/components/ui/DatePicker";
 import { useAuth } from "@/contexts/AuthContext";
@@ -145,7 +145,7 @@ export const Stock = () => {
   const deleteMutation = useDeleteStockEntry();
   const templateMutation = useStockEntryTemplate();
   const exportMutation = useStockEntryExport();
-  const importMutation = useStockEntryImport();
+  const [importFile, setImportFile] = useState<File | null>(null);
 
   const { data: vendorsResponse = [] } = useAllVendors();
   const vendors = Array.isArray(vendorsResponse) ? vendorsResponse : [];
@@ -357,18 +357,11 @@ export const Stock = () => {
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    // Reset straight away so choosing the same file again (after fixing it) fires onChange.
+    if (fileInputRef.current) fileInputRef.current.value = "";
     if (!file) return;
-
-    const formData = new FormData();
-    formData.append("file", file);
-
-    importMutation.mutate(formData, {
-      onSuccess: () => {
-        toast.success("Stock entries imported successfully");
-        if (fileInputRef.current) fileInputRef.current.value = "";
-      },
-      onError: () => toast.error("Failed to import stock entries"),
-    });
+    // Opens the preview; nothing is saved until the user confirms in the dialog.
+    setImportFile(file);
   };
 
   const handlePrintTag = async (itemId: number) => {
@@ -517,7 +510,7 @@ export const Stock = () => {
           <input
             ref={fileInputRef}
             type="file"
-            accept=".xlsx,.xls"
+            accept=".xlsx"
             className="hidden"
             onChange={handleFileChange}
           />
@@ -1451,6 +1444,8 @@ export const Stock = () => {
         confirmText="Delete Stock Entry"
         variant="destructive"
       />
+
+      {importFile && <StockImportDialog file={importFile} onClose={() => setImportFile(null)} />}
     </div>
   );
 };

@@ -332,16 +332,114 @@ export const useDeleteStockEntry = () => {
 };
 
 // 6. Import with Summary
-export const useStockEntryImport = () => {
-    const queryClient = useQueryClient();
+export type StockImportStatus = 'Valid' | 'Warning' | 'Invalid' | 'Duplicate';
 
-    return useMutation<void, Error, FormData>({
-        mutationFn: async (formData) => {
-            await api.post('/StockEntry/import-with-summary', formData, {
+export interface StockImportIssue {
+    column?: string | null;
+    severity: 'Error' | 'Duplicate' | 'Warning';
+    message: string;
+}
+
+export interface StockImportRow {
+    rowNumber: number;
+    status: StockImportStatus;
+    values: Record<string, string>;
+    issues: StockImportIssue[];
+}
+
+export interface StockImportPreview {
+    fileName: string;
+    fileHash: string;
+    totals: {
+        total: number;
+        valid: number;
+        warning: number;
+        invalid: number;
+        duplicate: number;
+        importable: number;
+        toWebsite: number;
+    };
+    fileWarnings: string[];
+    rows: StockImportRow[];
+}
+
+export interface StockImportCommitResult {
+    status: 'Completed' | 'CompletedWithExclusions';
+    totalRows: number;
+    importedRows: number;
+    excludedRows: number;
+    imported: {
+        rowNumber: number;
+        itemId: number;
+        tagNumber: string;
+        stockEntryId: string;
+        isBulkItem: boolean;
+        showOnWebsite: boolean;
+    }[];
+    excluded: StockImportRow[];
+}
+
+// Reads and checks an Excel file; nothing is saved.
+export const useStockImportPreview = () => {
+    return useMutation<StockImportPreview, unknown, File>({
+        mutationFn: async (file) => {
+            const formData = new FormData();
+            formData.append('file', file);
+            const { data } = await api.post<StockImportPreview>('/StockEntry/import/preview', formData, {
                 headers: { 'Content-Type': 'multipart/form-data' },
             });
+            return data;
+        },
+    });
+};
+
+// Imports the previewed file. The server re-checks it and answers 409 (with a fresh preview) if anything changed.
+export const useStockImportCommit = () => {
+    const queryClient = useQueryClient();
+
+    return useMutation<StockImportCommitResult, unknown, { file: File; fileHash: string; rowNumbers: number[] }>({
+        mutationFn: async ({ file, fileHash, rowNumbers }) => {
+            const formData = new FormData();
+            formData.append('file', file);
+            formData.append('fileHash', fileHash);
+            formData.append('confirmedRowNumbers', rowNumbers.join(','));
+            const { data } = await api.post<StockImportCommitResult>('/StockEntry/import/commit', formData, {
+                headers: { 'Content-Type': 'multipart/form-data' },
+            });
+            return data;
         },
         onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['stockEntries'] });
+            queryClient.invalidateQueries({ queryKey: ['stockNotInAvailability'] });
+        },
+    });
+};
+
+export interface PendingStockDeleteRow {
+    id: string;
+    itemId: number;
+    tagNumber: string;
+    showOnWebsite: boolean;
+    voidedBatches: number;
+    reasons: string[];
+}
+
+export interface PendingStockDeleteResult {
+    deleted: PendingStockDeleteRow[];
+    blocked: PendingStockDeleteRow[];
+}
+
+// Deletes stock entries still pending Sale Approval; rows that are not safe to delete come back in `blocked`.
+export const useDeletePendingStock = () => {
+    const queryClient = useQueryClient();
+
+    return useMutation<PendingStockDeleteResult, unknown, string[]>({
+        mutationFn: async (ids) => {
+            const { data } = await api.post<PendingStockDeleteResult>('/StockEntry/pending/delete', { ids });
+            return data;
+        },
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['stockNotInAvailability'] });
             queryClient.invalidateQueries({ queryKey: ['stockEntries'] });
         },
     });

@@ -1,6 +1,6 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { Button } from "@/components/ui/button";
-import { CheckCircle, FileText, CheckSquare, Square, Filter, RotateCcw, Grid3x3, Table as TableIcon } from "lucide-react";
+import { CheckCircle, FileText, CheckSquare, Square, Filter, RotateCcw, Grid3x3, Table as TableIcon, Trash2, Loader2 } from "lucide-react";
 import { format } from "date-fns";
 import { CommonTable } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
@@ -24,6 +24,17 @@ import { getImageBlobUrl, type StockImageMeta } from "@/hooks/useUploadImage";
 import api from "@/lib/axios";
 import logo from '@/assets/logo.webp';
 import { useAuth } from "@/contexts/AuthContext";
+import { isAxiosError } from "axios";
+import { useDeletePendingStock, type PendingStockDeleteResult } from "@/hooks/useStockEntry";
+import { ConfirmDialog } from "@/components/ui/confirmDialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 export const SaleItemAvailability = () => {
   const [selectedItems, setSelectedItems] = useState<any[]>([]);
@@ -75,6 +86,15 @@ export const SaleItemAvailability = () => {
 
   const hasRead = actionPermitions?.Read || isAdmin;
   const hasUpdate = actionPermitions?.Update || isAdmin;
+  const hasDelete = actionPermitions?.Delete || isAdmin;
+  // Selecting rows serves both Approve (Update) and Delete.
+  const canSelect = hasUpdate || hasDelete;
+
+  const deletePendingMutation = useDeletePendingStock();
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deleteResult, setDeleteResult] = useState<PendingStockDeleteResult | null>(null);
+  // Synchronous guard: the confirm button stays clickable while the dialog animates closed.
+  const deleteInFlightRef = useRef(false);
 
   // Image Blobs State
   const [imageBlobs, setImageBlobs] = useState<Record<number, string>>({});
@@ -291,6 +311,31 @@ export const SaleItemAvailability = () => {
     });
   };
 
+  const websiteSelectedCount = selectedItems.filter((item) => item.showOnWebsite).length;
+
+  const handleDeleteConfirmed = () => {
+    setDeleteConfirmOpen(false);
+    if (deleteInFlightRef.current) return;
+    deleteInFlightRef.current = true;
+    deletePendingMutation.mutate(
+      selectedItems.map((item) => item.id),
+      {
+        onSuccess: (result) => {
+          setSelectedItems([]);
+          setDeleteResult(result);
+          if (result.blocked.length === 0) toast.success(`${result.deleted.length} pending item(s) deleted`);
+        },
+        onError: (error) => {
+          const message = isAxiosError(error) ? error.response?.data?.message : undefined;
+          toast.error(message || "Failed to delete items. Nothing was deleted.");
+        },
+        onSettled: () => {
+          deleteInFlightRef.current = false;
+        },
+      }
+    );
+  };
+
   if (!hasRead) {
       return (
           <div className="flex h-[50vh] items-center justify-center p-6">
@@ -341,7 +386,7 @@ export const SaleItemAvailability = () => {
           </div>
 
           {/* SELECT ALL BUTTON */}
-          {hasUpdate && (
+          {canSelect && (
             <Button
               onClick={handleSelectAll}
               variant="outline"
@@ -370,6 +415,22 @@ export const SaleItemAvailability = () => {
             >
               <CheckCircle className="w-4 h-4 mr-2" />
               Approve {selectedItems.length > 0 && `(${selectedItems.length})`}
+            </Button>
+          )}
+
+          {/* DELETE BUTTON — only pending, unused entries are deleted; the server re-checks each one */}
+          {hasDelete && (
+            <Button
+              variant="destructive"
+              onClick={() => setDeleteConfirmOpen(true)}
+              disabled={selectedItems.length === 0 || deletePendingMutation.isPending}
+            >
+              {deletePendingMutation.isPending ? (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              ) : (
+                <Trash2 className="w-4 h-4 mr-2" />
+              )}
+              Delete {selectedItems.length > 0 && `(${selectedItems.length})`}
             </Button>
           )}
         </div>
@@ -557,7 +618,7 @@ export const SaleItemAvailability = () => {
                 </p>
               </div>
             </div>
-            {selectedItems.length > 0 && hasUpdate && (
+            {selectedItems.length > 0 && canSelect && (
               <Button
                 variant="ghost"
                 size="sm"
@@ -618,7 +679,7 @@ export const SaleItemAvailability = () => {
       {viewMode === "table" ? (
         <CommonTable
           columns={[
-            ...(hasUpdate ? [{
+            ...(canSelect ? [{
               key: "select",
               label: "Select",
               render: (r: any) => (
@@ -785,8 +846,8 @@ export const SaleItemAvailability = () => {
                     key={item.id}
                     className={`bg-white rounded-lg border-2 overflow-hidden transition-all duration-200 hover:shadow-lg ${
                       isSelected ? "border-green-500 shadow-md ring-1 ring-green-500" : "border-gray-200"
-                    } ${hasUpdate ? "cursor-pointer" : "cursor-default"}`}
-                    onClick={() => hasUpdate && toggleItem(item)}
+                    } ${canSelect ? "cursor-pointer" : "cursor-default"}`}
+                    onClick={() => canSelect && toggleItem(item)}
                   >
                     {/* Image in Grid Card */}
                     <div className="w-full h-48 bg-gray-50 border-b relative">
@@ -797,7 +858,7 @@ export const SaleItemAvailability = () => {
                         onError={(e) => { (e.target as HTMLImageElement).src = logo; }}
                       />
                       {/* Selection Badge - FIXED */}
-                      {hasUpdate && (
+                      {canSelect && (
                         <div className={`absolute top-2 right-2 w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all duration-200 ${
                           isSelected ? "border-green-500 bg-green-500 shadow-md" : "border-gray-300 bg-white"
                         }`}>
@@ -889,6 +950,61 @@ export const SaleItemAvailability = () => {
           )}
         </div>
       )}
+
+      <ConfirmDialog
+        open={deleteConfirmOpen}
+        title={`Delete ${selectedItems.length} pending item(s)?`}
+        message={
+          "Only entries that are still pending approval and not used anywhere else are deleted; any others are skipped with the reason. " +
+          "Purchase-batch history of bulk items is kept (marked void), not deleted." +
+          (websiteSelectedCount > 0
+            ? ` ${websiteSelectedCount} selected item(s) are marked Show on website and may already be published on VedaGold. ` +
+              "Deleting them here does not remove them from the website — archive them in VedaGold Admin."
+            : "")
+        }
+        confirmText="Delete"
+        variant="destructive"
+        onConfirm={handleDeleteConfirmed}
+        onCancel={() => setDeleteConfirmOpen(false)}
+      />
+
+      <Dialog open={!!deleteResult} onOpenChange={(open) => !open && setDeleteResult(null)}>
+        <DialogContent size="lg">
+          <DialogHeader>
+            <DialogTitle>Delete result</DialogTitle>
+            <DialogDescription>
+              Deleted {deleteResult?.deleted.length ?? 0}, not deleted {deleteResult?.blocked.length ?? 0}.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="max-h-[60vh] overflow-y-auto space-y-3 text-sm">
+            {(deleteResult?.deleted.some((row) => row.showOnWebsite) ?? false) && (
+              <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-amber-800">
+                Deleted item(s){" "}
+                {deleteResult!.deleted.filter((row) => row.showOnWebsite).map((row) => row.tagNumber).join(", ")} were marked
+                Show on website. If they were already synced, archive them in VedaGold Admin; deleting here does not remove them there.
+              </p>
+            )}
+            {(deleteResult?.deleted.some((row) => row.voidedBatches > 0) ?? false) && (
+              <p className="text-gray-600">Purchase-batch records of deleted bulk items were kept and marked void.</p>
+            )}
+            {(deleteResult?.blocked.length ?? 0) > 0 && (
+              <div>
+                <p className="font-medium text-gray-700 mb-1">Not deleted</p>
+                <ul className="space-y-1">
+                  {deleteResult!.blocked.map((row) => (
+                    <li key={row.id} className="text-red-700">
+                      <span className="font-medium">{row.tagNumber || row.itemId || row.id}:</span> {row.reasons.join(" ")}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button type="button" onClick={() => setDeleteResult(null)}>Close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };
