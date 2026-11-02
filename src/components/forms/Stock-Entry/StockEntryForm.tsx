@@ -25,7 +25,7 @@ import * as Yup from "yup";
 import { toast } from "@/components/ui/toast";
 
 import { useAllVendors, useCreateVendor } from "@/hooks/useVendor";
-import { useUploadStockImage, useItemImages } from '@/hooks/useUploadImage';
+import { useUploadStockImage, useItemImages, buildStockImageFileNameBase } from '@/hooks/useUploadImage';
 import { useShopLookup, useShops } from "@/hooks/useShop"; // Assume this hook exists
 // import { useAllItems } from "@/hooks/useItem"; // Reuse from invoice
 import { useImage } from "@/hooks/useImage";
@@ -542,9 +542,11 @@ export const StockEntryForm = ({ stockEntry, onSuccess, onCancel, onRedirect }: 
     const handleUpload = async () => {
         if (!itemId || selectedFiles.length === 0) return;
 
+        const fileNameBase = stockEntry ? buildStockImageFileNameBase(stockEntry) : undefined;
+
         try {
             await Promise.all(
-                selectedFiles.map((file) => uploadMutation.mutateAsync({ itemId, file }))
+                selectedFiles.map((file) => uploadMutation.mutateAsync({ itemId, file, fileNameBase }))
             );
             toast.success("Images uploaded successfully");
 

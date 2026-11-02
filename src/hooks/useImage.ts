@@ -93,8 +93,14 @@ export const useImage = () => {
   const deleteImageMutation = useMutation({
     mutationFn: deleteImage,
     onSuccess: (_, variables) => {
-      // Refresh the list of images for this item
+      queryClient.setQueryData<{ id: number }[]>(["itemImages", variables.itemId], (images) =>
+        images?.filter((image) => image.id !== variables.id)
+      );
+    },
+    onSettled: (_data, _error, variables) => {
+      // Refresh the list of images for this item, also after a failure so the UI shows what the server has
       queryClient.invalidateQueries({ queryKey: ["images", variables.itemId] });
+      queryClient.invalidateQueries({ queryKey: ["itemImages", variables.itemId] });
     },
   });
 

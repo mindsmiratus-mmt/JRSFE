@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState, useEffect } from "react";
+import { useCallback, useMemo, useRef, useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
-import { Edit, Trash2, Plus, FileText, Download, Upload, ChevronLeft, ChevronRight, Printer, Loader2, LayoutGrid, Table as TableIcon } from "lucide-react";
+import { Edit, Trash2, Plus, FileText, Download, Upload, Printer, Loader2, LayoutGrid, Table as TableIcon } from "lucide-react";
 import { format } from "date-fns";
 import { useNavigate } from "react-router-dom";
 import { cn } from "@/lib/utils";
@@ -18,14 +18,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-
-import { getImageBlobUrl, type StockImageMeta } from "@/hooks/useUploadImage";
+import { getImageBlobUrl, type StockImageMeta, type StockImageNameFields } from "@/hooks/useUploadImage";
 import api from "@/lib/axios";
 
 import {
@@ -35,6 +28,7 @@ import {
   useStockEntryExport,
 } from "@/hooks/useStockEntry";
 import { StockImportDialog } from "@/components/forms/Stock-Entry/StockImportDialog";
+import { StockImageManagerDialog } from "@/components/forms/Stock-Entry/StockImageManagerDialog";
 import { useShops } from "@/hooks/useShop";
 import { DateInput } from "@/components/ui/DatePicker";
 import { useAuth } from "@/contexts/AuthContext";
@@ -42,12 +36,6 @@ import { formatWeight } from "@/utils/number";
 import { useAllVendors } from "@/hooks/useVendor";
 import { useAllLookUp } from "@/hooks/useLookup";
 
-
-type ModalImage = {
-  id: number;
-  fileName: string;
-  url: string; // blob url
-};
 
 // Custom hook for persisting state to localStorage
 function usePersistedState<T>(key: string, defaultValue: T): [T, (value: T | ((val: T) => T)) => void] {
@@ -97,15 +85,14 @@ export const Stock = () => {
   const [page, setPage] = usePersistedState<number>("stock_page", 1);
   const [pageSize, setPageSize] = usePersistedState<number>("stock_pageSize", 10);
 
-  // Row thumbnails (1 per stock entry id)
+  // Row thumbnails (1 per item: an item's stock rows share its images)
   const [imageBlobs, setImageBlobs] = useState<Record<number, string>>({});
+  const thumbnailImageIds = useRef<Record<number, number | null>>({});
+  const thumbnailBlobUrls = useRef(new Set<string>());
+  const isMounted = useRef(true);
 
-  // Modal state
-  const [imageModalOpen, setImageModalOpen] = useState(false);
-  const [selectedItem, setSelectedItem] = useState<{ itemId: number; itemName?: string } | null>(null);
-  const [modalImages, setModalImages] = useState<ModalImage[]>([]);
-  const [modalIndex, setModalIndex] = useState(0);
-  const [modalLoading, setModalLoading] = useState(false);
+  // Image manager popup: the row's metadata is captured once when it opens
+  const [selectedItem, setSelectedItem] = useState<StockImageNameFields | null>(null);
   
   // Printing state
   const [printingId, setPrintingId] = useState<number | null>(null);
@@ -116,6 +103,7 @@ export const Stock = () => {
   const { permissions, user } = useAuth();
   const actionPermitions = permissions.find((item) => item?.Module === "Stock");
   const isAdmin = user?.userRoles?.some((ur: any) => ur.role?.name === "Admin") ?? false;
+  const canManageImages = !!actionPermitions?.Update || isAdmin;
   const token = localStorage.getItem("token");
 
   const isBefore = (a: string | null, b: string | null) => {
@@ -203,38 +191,64 @@ export const Stock = () => {
     return filteredAndSortedData.slice(start, start + pageSize);
   }, [filteredAndSortedData, page, pageSize]);
 
-  // Load 1 thumbnail per row
+  // Shows an item's newest image on all of its rows; the image id skips work when nothing changed.
+  const showThumbnail = useCallback(async (itemId: number, first?: StockImageMeta) => {
+    const imageId = first?.id ?? null;
+    if (thumbnailImageIds.current[itemId] === imageId) return;
+    thumbnailImageIds.current[itemId] = imageId;
+
+    let url = logo;
+    if (first) {
+      try {
+        url = await getImageBlobUrl(itemId, first.fileName);
+      } catch {
+        url = logo;
+      }
+    }
+
+    // Unmounted, or a newer image arrived while this one was loading
+    if (!isMounted.current || thumbnailImageIds.current[itemId] !== imageId) {
+      if (url !== logo) URL.revokeObjectURL(url);
+      return;
+    }
+
+    if (url !== logo) thumbnailBlobUrls.current.add(url);
+    setImageBlobs((prev) => {
+      const previous = prev[itemId];
+      if (previous && thumbnailBlobUrls.current.delete(previous)) URL.revokeObjectURL(previous);
+      return { ...prev, [itemId]: url };
+    });
+  }, []);
+
+  // Blob URLs stay valid across pages and filters; they are released only when replaced or on leaving the page
+  useEffect(() => {
+    isMounted.current = true;
+    const blobUrls = thumbnailBlobUrls.current;
+    return () => {
+      isMounted.current = false;
+      blobUrls.forEach((url) => URL.revokeObjectURL(url));
+      blobUrls.clear();
+      thumbnailImageIds.current = {};
+    };
+  }, []);
+
+  // Load 1 thumbnail per item
   useEffect(() => {
     if (!token || paginatedData.length === 0) return;
 
     let cancelled = false;
-    const createdUrls: string[] = [];
 
     const loadThumbnails = async () => {
-      const next: Record<number, string> = {};
-
       for (const entry of paginatedData as any[]) {
-        if (imageBlobs[entry.id]) continue;
+        if (cancelled) return;
+        if (entry.itemId in thumbnailImageIds.current) continue;
 
         try {
           const imagesResponse = await api.get<StockImageMeta[]>(`/Image/item/${entry.itemId}`);
-          const images = imagesResponse.data || [];
-
-          if (images.length > 0) {
-            const first = images[0];
-            const url = await getImageBlobUrl(entry.itemId, first.fileName);
-            createdUrls.push(url);
-            next[entry.id] = url;
-          } else {
-            next[entry.id] = logo;
-          }
+          if (!cancelled) await showThumbnail(entry.itemId, imagesResponse.data?.[0]);
         } catch {
-          next[entry.id] = logo;
+          if (!cancelled) await showThumbnail(entry.itemId);
         }
-      }
-
-      if (!cancelled && Object.keys(next).length > 0) {
-        setImageBlobs((prev) => ({ ...prev, ...next }));
       }
     };
 
@@ -242,75 +256,25 @@ export const Stock = () => {
 
     return () => {
       cancelled = true;
-      createdUrls.forEach((u) => URL.revokeObjectURL(u));
     };
-  }, [paginatedData, token]);
+  }, [paginatedData, token, showThumbnail]);
 
-  // Modal images
-  useEffect(() => {
-    if (!imageModalOpen || !selectedItem?.itemId || !token) return;
-
-    let cancelled = false;
-    const createdUrls: string[] = [];
-
-    const loadAllImagesForItem = async () => {
-      setModalLoading(true);
-      setModalImages([]);
-      setModalIndex(0);
-
-      try {
-        const res = await api.get<StockImageMeta[]>(`/Image/item/${selectedItem.itemId}`);
-        const list = res.data || [];
-
-        if (list.length === 0) {
-          setModalImages([]);
-          return;
-        }
-
-        const urls = await Promise.all(
-          list.map(async (img) => {
-            const url = await getImageBlobUrl(selectedItem.itemId, img.fileName);
-            createdUrls.push(url);
-            return { id: img.id, fileName: img.fileName, url };
-          })
-        );
-
-        if (!cancelled) setModalImages(urls);
-      } catch {
-        if (!cancelled) setModalImages([]);
-      } finally {
-        if (!cancelled) setModalLoading(false);
-      }
-    };
-
-    loadAllImagesForItem();
-
-    return () => {
-      cancelled = true;
-      createdUrls.forEach((u) => URL.revokeObjectURL(u));
-    };
-  }, [imageModalOpen, selectedItem?.itemId, token]);
+  const handleImagesChanged = useCallback((itemId: number, images: StockImageMeta[]) => {
+    showThumbnail(itemId, images[0]);
+  }, [showThumbnail]);
 
   const openImageModal = (row: any) => {
-    setSelectedItem({ itemId: row.itemId, itemName: row.itemName });
-    setImageModalOpen(true);
+    setSelectedItem({
+      itemId: row.itemId,
+      itemName: row.itemName,
+      metal: row.metal,
+      category: row.category,
+      caratOrKT: row.caratOrKT,
+      purityPercent: row.purityPercent,
+    });
   };
 
-  const closeImageModal = () => {
-    setImageModalOpen(false);
-    setSelectedItem(null);
-    setModalImages([]);
-    setModalIndex(0);
-    setModalLoading(false);
-  };
-
-  const goPrev = () => {
-    setModalIndex((i) => (modalImages.length ? (i - 1 + modalImages.length) % modalImages.length : 0));
-  };
-
-  const goNext = () => {
-    setModalIndex((i) => (modalImages.length ? (i + 1) % modalImages.length : 0));
-  };
+  const closeImageModal = () => setSelectedItem(null);
 
   const handleDeleteClick = (id: number) => {
     setDeleteId(id);
@@ -450,9 +414,6 @@ export const Stock = () => {
     filterCategory !== "" ||
     fromDate !== null ||
     toDate !== null;
-
-  const currentModalUrl =
-    modalImages.length > 0 ? modalImages[modalIndex]?.url : null;
 
   return (
     <div className="space-y-6 p-4 sm:p-6 max-w-full overflow-x-hidden">
@@ -706,25 +667,24 @@ export const Stock = () => {
                   key: "image",
                   label: "Item Image",
                   render: (r: any) => {
-                    const imageUrl = imageBlobs[r.id];
+                    const imageUrl = imageBlobs[r.itemId];
                     const hasValidImage = imageUrl && imageUrl !== logo;
                     const containerClass = "w-20 h-20 sm:w-24 sm:h-24 rounded-lg overflow-hidden bg-gray-50 flex items-center justify-center p-1 border border-gray-100";
 
-                    if (hasValidImage) {
+                    if (hasValidImage || canManageImages) {
                       return (
                         <button
                           type="button"
                           onClick={() => openImageModal(r)}
                           className={`${containerClass} hover:ring-2 hover:ring-indigo-400 hover:border-indigo-300 transition cursor-pointer`}
-                          title="View images"
+                          title={canManageImages ? "Manage images" : "View images"}
                         >
                           <img
-                            src={imageUrl}
+                            src={imageUrl || logo}
                             alt={r.itemName}
-                            className="w-full h-full object-cover rounded-md"
+                            className={hasValidImage ? "w-full h-full object-cover rounded-md" : "w-full h-full object-contain rounded-md opacity-50"}
                             onError={(e) => {
                               (e.target as HTMLImageElement).src = logo;
-                              (e.target as HTMLElement).parentElement?.classList.add("pointer-events-none", "opacity-70");
                             }}
                           />
                         </button>
@@ -1071,7 +1031,7 @@ export const Stock = () => {
           <div className="flex flex-col gap-4">
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                   {paginatedData.map((r: any) => {
-                      const imageUrl = imageBlobs[r.id];
+                      const imageUrl = imageBlobs[r.itemId];
                       const hasValidImage = imageUrl && imageUrl !== logo;
                       
                       return (
@@ -1080,13 +1040,13 @@ export const Stock = () => {
                               <div className="p-4 border-b border-gray-100 flex gap-3">
                                   {/* Image Thumbnail */}
                                   <div className="w-20 h-20 shrink-0 bg-gray-50 rounded-lg border border-gray-100 p-1 flex items-center justify-center overflow-hidden relative">
-                                      {hasValidImage ? (
+                                      {hasValidImage || canManageImages ? (
                                           <button 
                                               onClick={() => openImageModal(r)}
                                               className="w-full h-full cursor-pointer hover:opacity-80 transition"
-                                              title="View Images"
+                                              title={canManageImages ? "Manage Images" : "View Images"}
                                           >
-                                              <img src={imageUrl} alt={r.itemName} className="w-full h-full object-cover rounded-md" />
+                                              <img src={imageUrl || logo} alt={r.itemName} className={hasValidImage ? "w-full h-full object-cover rounded-md" : "w-full h-full object-contain opacity-50 p-2"} />
                                           </button>
                                       ) : (
                                           <img src={logo} alt="No image" className="w-full h-full object-contain opacity-50 p-2" />
@@ -1332,107 +1292,16 @@ export const Stock = () => {
           </div>
       )}
 
-      {/* Image Carousel Modal */}
-      <Dialog open={imageModalOpen} onOpenChange={(o) => (o ? setImageModalOpen(true) : closeImageModal())}>
-        <DialogContent className="sm:max-w-3xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>
-              {selectedItem?.itemName ? selectedItem.itemName : "Item Images"}
-            </DialogTitle>
-          </DialogHeader>
-
-          <div className="space-y-4">
-            {/* Main image area */}
-            <div className="relative w-full h-[60vh] max-h-[500px] rounded-xl border bg-gray-50 overflow-hidden">
-              <div className="w-full h-full flex items-center justify-center">
-                {modalLoading ? (
-                  <div className="flex flex-col items-center gap-2 text-sm text-gray-500">
-                      <Loader2 className="w-6 h-6 animate-spin" />
-                      Loading images...
-                  </div>
-                ) : modalImages.length > 0 && currentModalUrl ? (
-                  <img
-                    src={currentModalUrl}
-                    alt={modalImages[modalIndex]?.fileName || "Item image"}
-                    className="max-w-full max-h-full object-contain"
-                    draggable={false}
-                  />
-                ) : (
-                  <img
-                    src={logo}
-                    alt="Logo"
-                    className="w-32 h-32 object-contain opacity-60"
-                    draggable={false}
-                  />
-                )}
-              </div>
-
-              {/* Prev/Next Buttons */}
-              {modalImages.length > 1 && !modalLoading && (
-                <>
-                  <button
-                    type="button"
-                    onClick={goPrev}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 rounded-full bg-black/70 text-white p-2 hover:bg-black/90 transition shadow-lg"
-                    aria-label="Previous image"
-                  >
-                    <ChevronLeft className="h-5 w-5" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={goNext}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full bg-black/70 text-white p-2 hover:bg-black/90 transition shadow-lg"
-                    aria-label="Next image"
-                  >
-                    <ChevronRight className="h-5 w-5" />
-                  </button>
-                </>
-              )}
-
-              {/* Image Counter */}
-              {modalImages.length > 0 && !modalLoading && (
-                <div className="absolute bottom-3 right-3 rounded-full bg-black/70 text-white text-xs px-3 py-1 shadow-lg">
-                  {modalIndex + 1} / {modalImages.length}
-                </div>
-              )}
-            </div>
-
-            {/* Thumbnail Strip */}
-            {modalImages.length > 1 && !modalLoading && (
-              <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-thin scrollbar-thumb-gray-300 scrollbar-track-transparent">
-                {modalImages.map((img, idx) => (
-                  <button
-                    key={img.id}
-                    type="button"
-                    onClick={() => setModalIndex(idx)}
-                    className={`shrink-0 w-16 h-16 rounded-lg overflow-hidden border-2 transition ${
-                      idx === modalIndex 
-                        ? "border-indigo-500 ring-2 ring-indigo-300" 
-                        : "border-gray-200 hover:border-indigo-400"
-                    }`}
-                    title={img.fileName}
-                  >
-                    <img
-                      src={img.url}
-                      alt={img.fileName}
-                      className="w-full h-full object-cover"
-                      draggable={false}
-                    />
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {/* Close Button */}
-            <div className="flex justify-end pt-2 border-t border-gray-100">
-              <Button type="button" variant="outline" onClick={closeImageModal}>
-                Close
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+      {/* Image viewer and manager */}
+      {selectedItem && (
+        <StockImageManagerDialog
+          key={selectedItem.itemId}
+          item={selectedItem}
+          canManage={canManageImages}
+          onClose={closeImageModal}
+          onImagesChanged={handleImagesChanged}
+        />
+      )}
 
       {/* Delete Confirmation */}
       <ConfirmDialog

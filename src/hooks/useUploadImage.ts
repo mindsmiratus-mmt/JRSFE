@@ -12,6 +12,7 @@ export interface StockImageMeta {
   size: number;
   createdAt?: string;
   createdBy?: string;
+  isPrimary?: boolean;
 }
 
 
@@ -55,16 +56,44 @@ export interface UploadImageResponse {
 export interface StockImageUploadPayload {
   itemId: number;
   file: File;
+  fileNameBase?: string;
 }
+
+
+export interface StockImageNameFields {
+  itemId: number;
+  metal?: string | null;
+  category?: string | null;
+  itemName?: string | null;
+  caratOrKT?: string | null;
+  purityPercent?: string | number | null;
+}
+
+
+const slugify = (value: string | number | null | undefined) =>
+  String(value ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+
+
+// {metal}-{category}-{item-name}-{kt}-{item-id}, or item-{item-id} when any part is missing. The category is
+// left out when the item name already starts with it as whole words: Coin + "Coin 10gm" gives coin-10gm once,
+// but Ring + "Diamond Ring" keeps both. The server adds the sequence and extension, and re-validates this value.
+export const buildStockImageFileNameBase = (item: StockImageNameFields) => {
+  const [metal, category, itemName, kt] = [item.metal, item.category, item.itemName, item.caratOrKT || item.purityPercent].map(slugify);
+  if (!metal || !category || !itemName || !kt) return `item-${item.itemId}`;
+
+  const nameStartsWithCategory = `${itemName}-`.startsWith(`${category}-`);
+  return [metal, ...(nameStartsWithCategory ? [] : [category]), itemName, kt, item.itemId].join('-');
+};
 
 
 // POST /api/Image/item/{itemId}
 export const useUploadStockImage = () => {
   const queryClient = useQueryClient();
   return useMutation<UploadImageResponse, Error, StockImageUploadPayload>({
-    mutationFn: async ({ itemId, file }) => {
+    mutationFn: async ({ itemId, file, fileNameBase }) => {
       const formData = new FormData();
       formData.append('file', file);
+      if (fileNameBase) formData.append('fileNameBase', fileNameBase);
 
 
       const { data } = await api.post<UploadImageResponse>(
@@ -80,10 +109,33 @@ export const useUploadStockImage = () => {
 
       return data;
     },
-    onSuccess: (_data, variables) => {
+    onSuccess: (data, variables) => {
+      // Show the saved record straight away (cover first, then newest, like the API), then reconcile with the server.
+      queryClient.setQueryData<StockImageMeta[]>(['itemImages', variables.itemId], (images = []) => {
+        const coverCount = images[0]?.isPrimary ? 1 : 0;
+        return [...images.slice(0, coverCount), data, ...images.slice(coverCount)];
+      });
       queryClient.invalidateQueries({ queryKey: ['stockEntry', variables.itemId] });
       queryClient.invalidateQueries({ queryKey: ['itemImages', variables.itemId] });
       queryClient.invalidateQueries({ queryKey: ['images'] });
+    },
+  });
+};
+
+
+// PUT /api/Image/item/{itemId}/imageId/{id}/cover -> the item's images, cover first
+export const useSetStockImageCover = () => {
+  const queryClient = useQueryClient();
+  return useMutation<StockImageMeta[], Error, { itemId: number; id: number }>({
+    mutationFn: async ({ itemId, id }) => {
+      const { data } = await api.put<StockImageMeta[]>(`/Image/item/${itemId}/imageId/${id}/cover`);
+      return data;
+    },
+    onSuccess: (images, variables) => {
+      queryClient.setQueryData(['itemImages', variables.itemId], images);
+    },
+    onError: (_error, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['itemImages', variables.itemId] });
     },
   });
 };
