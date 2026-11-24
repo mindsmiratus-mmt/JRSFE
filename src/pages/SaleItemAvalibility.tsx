@@ -6,7 +6,7 @@ import { CommonTable } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 import { formatWeight } from "@/utils/number";
 import { useAllBrand } from "@/hooks/useLookup";
-import { useAllCategory } from "@/hooks/useCategory";
+import { useAllCategory, getCategoryFilterNames } from "@/hooks/useCategory";
 import { useAllVendors } from "@/hooks/useVendor";
 import { DateInput } from "@/components/ui/DatePicker";
 import {
@@ -99,11 +99,18 @@ export const SaleItemAvailability = () => {
   // Image Blobs State
   const [imageBlobs, setImageBlobs] = useState<Record<number, string>>({});
 
+  // F-4: a selected parent category matches itself and its children; a child (or a name not in
+  // the master list) matches exactly, as before.
+  const categoryFilterNames = useMemo(
+    () => (appliedFilters.category ? new Set(getCategoryFilterNames(categories, appliedFilters.category)) : null),
+    [appliedFilters.category, categories]
+  );
+
   // Filter and sort data
   const filteredAndSortedItems = useMemo(() => {
     return stockItems
       .filter((item: any) => {
-        if (appliedFilters.category && item.category !== appliedFilters.category) {
+        if (categoryFilterNames && !categoryFilterNames.has(item.category)) {
           return false;
         }
         if (appliedFilters.brand && item.brand !== appliedFilters.brand) {
@@ -129,7 +136,7 @@ export const SaleItemAvailability = () => {
         const dateB = new Date(b.createDate).getTime();
         return appliedFilters.sortOrder === "asc" ? dateA - dateB : dateB - dateA;
       });
-  }, [stockItems, appliedFilters]);
+  }, [stockItems, appliedFilters, categoryFilterNames]);
 
   // Pagination logic
   const totalPages = Math.ceil(filteredAndSortedItems.length / pageSize) || 1;
@@ -458,7 +465,8 @@ export const SaleItemAvailability = () => {
                 {categories
                   .filter((cat) => cat && cat.categoryName && cat.categoryName.trim() !== "")
                   .map((cat) => (
-                  <SelectItem key={cat.id} value={cat.categoryName}>
+                  // Tree order from the server; children are indented under their parent.
+                  <SelectItem key={cat.id} value={cat.categoryName} className={cat.parentId != null ? "pl-6" : undefined}>
                     {cat.categoryName}
                   </SelectItem>
                 ))}

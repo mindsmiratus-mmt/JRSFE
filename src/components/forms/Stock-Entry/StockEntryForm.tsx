@@ -39,9 +39,9 @@ import {
     type CalculateSalePriceResponse,
 } from "@/hooks/useStockEntry";
 import { useAllLookUp } from "@/hooks/useLookup";
-import { getApiErrorMessage } from "@/utils/formInput";
+import { alphanumericUpper, getApiErrorMessage } from "@/utils/formInput";
 import { SearchableSelect } from "@/components/ui/SearchableSelect";
-import { useAllCategory, useCreateCategory } from "@/hooks/useCategory";
+import { useAllCategory, useCreateCategory, getStockCategoryOptions, isCategoryActive } from "@/hooks/useCategory";
 import { useCurrentRatePurities, useCurrentRate } from "@/hooks/useCurruntrate";
 import { DateInput } from "@/components/ui/DatePicker";
 import { MultiSelect, MultiSelectContent, MultiSelectGroup, MultiSelectItem, MultiSelectTrigger } from "@/components/ui/multi-select";
@@ -116,6 +116,9 @@ const CategorySchema = Yup.object().shape({
         .required("Category name is required")
         .min(2, "Minimum 2 characters required"),
     description: Yup.string().trim().nullable(),
+    // Optional Tag Code: exactly 2 characters A–Z / 0–9 when given (locked once saved).
+    code: Yup.string()
+        .test("tag-code", "Tag Code must be exactly 2 characters (A–Z, 0–9)", (v) => !v || /^[A-Z0-9]{2}$/.test(v)),
 });
 
 
@@ -821,6 +824,8 @@ export const StockEntryForm = ({ stockEntry, onSuccess, onCancel, onRedirect }: 
         const payload = {
             categoryName: values.categoryName.trim(),
             description: values.description?.trim() || "",
+            parentId: values.parentId ? Number(values.parentId) : null,
+            code: values.code || null,
         };
 
         createCategoryMutation.mutate(payload, {
@@ -834,7 +839,8 @@ export const StockEntryForm = ({ stockEntry, onSuccess, onCancel, onRedirect }: 
                     setNewlyCreatedCategoryName(data.categoryName);
                 }
             },
-            onError: () => toast.error("Failed to create category"),
+            // The server's reason (duplicate name, code taken, invalid parent, ...).
+            onError: (err) => toast.error(getApiErrorMessage(err, "Failed to create category")),
         });
     };
 
@@ -1221,10 +1227,13 @@ export const StockEntryForm = ({ stockEntry, onSuccess, onCancel, onRedirect }: 
                                                         value={values.category}
                                                         onChange={(v) => setFieldValue("category", v)}
                                                         placeholder="Select category"
-                                                        options={categories.map((c: any) => ({
-                                                            value: c.categoryName,
-                                                            label: c.categoryName,
-                                                        }))}
+                                                        // Active leaf categories only (S1-2). When editing, the entry's
+                                                        // current category stays selectable even if it is legacy,
+                                                        // inactive or now a parent, so an edit never forces a change.
+                                                        options={getStockCategoryOptions(
+                                                            categories,
+                                                            isEdit ? stockEntry?.category : null
+                                                        )}
                                                     />
                                                 </div>
 
@@ -2730,13 +2739,15 @@ export const StockEntryForm = ({ stockEntry, onSuccess, onCancel, onRedirect }: 
                         initialValues={{
                             categoryName: "",
                             description: "",
+                            parentId: "",
+                            code: "",
                         }}
                         validationSchema={CategorySchema}
                         validateOnBlur={false}
                         validateOnChange={false}
                         onSubmit={handleCategorySubmit}
                     >
-                        {({ errors, touched, isSubmitting, submitForm }) => (
+                        {({ errors, touched, isSubmitting, submitForm, values: categoryValues, setFieldValue: setCategoryField }) => (
                             <Form noValidate className="space-y-4">
                                 <div className="grid gap-2">
                                     <Label htmlFor="categoryName">Category Name</Label>
@@ -2750,6 +2761,43 @@ export const StockEntryForm = ({ stockEntry, onSuccess, onCancel, onRedirect }: 
                                     {touched.categoryName && errors.categoryName && (
                                         <p className="text-sm text-red-500">{errors.categoryName}</p>
                                     )}
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                    <div className="grid gap-2">
+                                        <Label htmlFor="quickParentId">Parent Category</Label>
+                                        <select
+                                            id="quickParentId"
+                                            className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                                            value={categoryValues.parentId}
+                                            onChange={(e) => setCategoryField("parentId", e.target.value)}
+                                            disabled={isSubmitting}
+                                        >
+                                            <option value="">None (top level)</option>
+                                            {categories
+                                                .filter((c) => c.parentId == null && isCategoryActive(c))
+                                                .map((c) => (
+                                                    <option key={c.id} value={String(c.id)}>{c.categoryName}</option>
+                                                ))}
+                                        </select>
+                                    </div>
+                                    <div className="grid gap-2">
+                                        <Label htmlFor="quickCode">Tag Code</Label>
+                                        <Input
+                                            id="quickCode"
+                                            value={categoryValues.code}
+                                            onChange={(e) => setCategoryField("code", alphanumericUpper(e.target.value, 2))}
+                                            placeholder="e.g. LR (optional)"
+                                            maxLength={2}
+                                            className="font-mono uppercase"
+                                            disabled={isSubmitting}
+                                        />
+                                        {errors.code ? (
+                                            <p className="text-sm text-red-500">{errors.code as string}</p>
+                                        ) : (
+                                            <p className="text-xs text-muted-foreground">Can't be changed after saving.</p>
+                                        )}
+                                    </div>
                                 </div>
 
                                 <div className="grid gap-2">

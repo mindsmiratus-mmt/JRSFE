@@ -13,12 +13,22 @@ export interface Category {
     createDate: string;
     updatedBy?: string;
     updateDate?: string;
+    /** Parent category id; null = top level (two levels only). */
+    parentId?: number | null;
+    /** Tag Code: two characters A–Z / 0–9, set once and then locked. null = not assigned yet. */
+    code?: string | null;
+    /** Inactive categories stay visible for legacy stock but can't take new stock. */
+    isActive?: boolean;
 }
 
 export interface CreateCategoryData {
     categoryName: string;
     description: string;
     createdBy?: string;
+    /** null/0 = top level. */
+    parentId?: number | null;
+    /** Optional; blank = no code yet. */
+    code?: string | null;
 }
 
 export interface UpdateCategoryData {
@@ -26,6 +36,10 @@ export interface UpdateCategoryData {
     categoryName: string;
     description: string;
     updatedBy?: string;
+    /** Always sent by the Category page: 0 = top level, > 0 = under that parent. */
+    parentId?: number;
+    /** Only sent while the category has no code yet; a code is locked once saved. */
+    code?: string | null;
 }
 
 export interface CategoryFilters {
@@ -45,6 +59,54 @@ export interface PaginatedResponse<T> {
     hasPreviousPage: boolean;
     hasNextPage: boolean;
 }
+
+// ========================
+// Category tree helpers (docs: JRS/docs/Stock/CATEGORY_TAG_NUMBER_REDESIGN.md §3.1, §3.10)
+// ========================
+
+export const isCategoryActive = (c: Category) => c.isActive !== false;
+
+/** Ids of categories that have at least one child (active or not). */
+export const getParentIds = (categories: Category[]) =>
+    new Set(categories.filter((c) => c.parentId != null).map((c) => c.parentId as number));
+
+/** "RING › Ladies Ring" for a child, the plain name for a top-level category. */
+export const getCategoryPathLabel = (category: Category, categories: Category[]) => {
+    if (category.parentId == null) return category.categoryName;
+    const parent = categories.find((c) => c.id === category.parentId);
+    return parent ? `${parent.categoryName} › ${category.categoryName}` : category.categoryName;
+};
+
+/**
+ * Category options for NEW stock: active leaf categories only (a category with children can't
+ * take new stock). The server already returns them in tree order. When editing, the entry's
+ * current category is always kept selectable, even if it is legacy text, inactive or now a
+ * parent, so an edit never forces a category change.
+ */
+export const getStockCategoryOptions = (categories: Category[], currentValue?: string | null) => {
+    const parentIds = getParentIds(categories);
+    const options = categories
+        .filter((c) => isCategoryActive(c) && !parentIds.has(c.id))
+        .map((c) => ({ value: c.categoryName, label: getCategoryPathLabel(c, categories) }));
+
+    const current = currentValue?.trim();
+    if (current && !options.some((o) => o.value === currentValue)) {
+        options.unshift({ value: currentValue as string, label: `${currentValue} (current)` });
+    }
+    return options;
+};
+
+/**
+ * Names a category SELECTION matches (F-4): a parent matches itself and all its children
+ * (inactive children included, their legacy stock still belongs to it); a child or a name that
+ * isn't in the master list matches exactly. Free-text searches don't use this (O-9).
+ */
+export const getCategoryFilterNames = (categories: Category[], selectedName: string): string[] => {
+    const selected = categories.find((c) => c.categoryName === selectedName);
+    if (!selected || selected.parentId != null) return [selectedName];
+    const children = categories.filter((c) => c.parentId === selected.id).map((c) => c.categoryName);
+    return [selectedName, ...children];
+};
 
 // ========================
 // Hooks
@@ -100,6 +162,8 @@ export const useCreateCategory = () => {
                 categoryName: payload.categoryName,
                 description: payload.description,
                 createdBy: payload.createdBy ?? 'Admin',
+                parentId: payload.parentId ?? null,
+                code: payload.code?.trim() ? payload.code.trim() : null,
             });
             return data;
         },
@@ -114,10 +178,14 @@ export const useUpdateCategory = () => {
         { id: number; data: UpdateCategoryData }
     >({
         mutationFn: async ({ id, data }) => {
+            // Only the fields this screen edits. The server treats anything absent as "no change",
+            // so MetalType, Purity, Rate and the other legacy fields are never cleared by an edit.
             const updatePayload = {
                 id,
                 categoryName: data.categoryName,
                 description: data.description,
+                ...(data.parentId !== undefined && { parentId: data.parentId }),
+                ...(data.code?.trim() && { code: data.code.trim() }),
                 ...(data.updatedBy && { updatedBy: data.updatedBy }),
             };
             const { data: response } = await api.put<Category>(`/Category/${id}`, updatePayload);
@@ -126,11 +194,12 @@ export const useUpdateCategory = () => {
     });
 };
 
-// 5. Delete Category
-export const useDeleteCategory = () => {
-    return useMutation<void, Error, number>({
-        mutationFn: async (id) => {
-            await api.delete(`/Category/${id}`);
+// 5. Activate / deactivate (categories are never deleted, so codes are never reused)
+export const useSetCategoryActive = () => {
+    return useMutation<Category, Error, { id: number; active: boolean }>({
+        mutationFn: async ({ id, active }) => {
+            const { data } = await api.post<Category>(`/Category/${id}/${active ? 'activate' : 'deactivate'}`);
+            return data;
         },
     });
 };
