@@ -1,5 +1,6 @@
 // Purchase receipt detail (read-only, docs/Stock/PURCHASE_RECEIVING_DISCOVERY.md §0.4.5). Shows the stored snapshot;
-// no recalculation. Corrections go through the existing Stock Edit / pending delete (N-4).
+// no recalculation. Items are Available from the moment the receipt is saved (§0.10.12), so corrections go through
+// the existing Stock Edit; Sale Approval's pending delete no longer applies to receipt items.
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { format } from "date-fns";
@@ -13,6 +14,13 @@ const money = (n: number | null | undefined) =>
     n == null ? "–" : `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const w = (n: number | null | undefined) => (n == null ? "–" : n.toFixed(3));
 const day = (s: string) => (s ? format(new Date(s), "dd MMM yyyy") : "");
+
+/** "3 Available, 1 Sold" from the lines' availability statuses. */
+const statusSummary = (lines: { status: string }[]) => {
+    const counts = new Map<string, number>();
+    for (const l of lines) counts.set(l.status, (counts.get(l.status) ?? 0) + 1);
+    return [...counts].map(([s, n]) => `${n} ${s}`).join(", ");
+};
 
 const Row = ({ label, stated, calc }: { label: string; stated: string; calc: string }) => {
     const differs = stated !== "–" && stated !== calc;
@@ -71,6 +79,17 @@ export const PurchaseReceiptDetail = () => {
                 }
             />
             <div className="p-4 md:p-6 space-y-4">
+                {/* Receiving = approval (§0.10.12): items become Available when the receipt is saved. Later sales show as Sold. */}
+                {r.lines.length > 0 && (pending === 0 ? (
+                    <div className="bg-green-50 border border-green-200 text-green-800 rounded-md px-4 py-2 text-sm">
+                        <b>Available for sale.</b> All {r.lines.length} item(s) were approved when the receipt was saved
+                        {statusSummary(r.lines) && <> · now: {statusSummary(r.lines)}</>}.
+                    </div>
+                ) : (
+                    <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-md px-4 py-2 text-sm">
+                        {pending} of {r.lines.length} item(s) are not in Sale Item Availability.
+                    </div>
+                ))}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="bg-white border rounded-md p-4 text-sm space-y-1">
                         <div>Vendor: <b>{r.vendorName}</b></div>

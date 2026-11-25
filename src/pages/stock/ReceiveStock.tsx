@@ -5,7 +5,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { isAxiosError } from "axios";
-import { Copy, Loader2, PackagePlus, Pencil, Printer, Save, Trash2, Undo2 } from "lucide-react";
+import { Copy, Loader2, PackagePlus, Pencil, Plus, Printer, Save, Trash2, Undo2 } from "lucide-react";
+import { VendorQuickAddDialog } from "@/components/forms/QuickAdd/VendorQuickAddDialog";
+import { CategoryQuickAddDialog } from "@/components/forms/QuickAdd/CategoryQuickAddDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -41,6 +43,7 @@ import {
     PLATINUM_KT,
     type PurchaseAmountResult,
 } from "@/lib/stock/stockWeights";
+import { suggestHsn } from "@/lib/stock/hsnSuggestion";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -81,6 +84,9 @@ interface LineDraft {
     // UI only: which optional sections are open.
     showDiamond: boolean;
     showStone: boolean;
+    /** UI only: the HSN last filled in automatically. While hsnCode still equals it (or is empty) it may be refreshed;
+     *  once the operator types a different value it is never overwritten. Optional so older browser drafts still load. */
+    hsnSuggested?: string;
 }
 
 interface HeaderDraft {
@@ -147,7 +153,8 @@ const emptyLine = (): LineDraft => ({
     pricingModel: "", salePrice: "",
     saleMakingCharge: "", saleMakingChargeType: "", saleDiscountOnMaking: "", saleDiscountType: "",
     brand: "", hsnCode: "", remarks: "",
-    showOnWebsite: true, // RC-4: the Stock → New default
+    // Receive Stock default is OFF (owner, 2026-11-25): the operator switches it on per item. Stock → New keeps its own default.
+    showOnWebsite: false,
     isBulkItem: false, quantity: "1",
     showDiamond: false, showStone: false,
 });
@@ -159,7 +166,7 @@ const emptyHeader = (vendorId: number | null = null, shopId: number | null = nul
     remarks: "",
 });
 
-/** Add & Copy: keep what similar pieces share, clear what is per piece (§0.4.3). */
+/** Add & Copy: keep what similar pieces share (incl. HSN and Show on website), clear what is per piece (§0.4.3). */
 const copyForNext = (l: LineDraft): LineDraft => ({
     ...l,
     uid: uid(),
@@ -255,18 +262,21 @@ const toRequestLine = (l: LineDraft): PurchaseReceiptLineRequest => ({
     saleDiscountOnMaking: optNum(l.saleDiscountOnMaking),
     saleDiscountType: l.saleDiscountType || null,
     brand: l.brand || undefined,
-    hsnCode: l.hsnCode || undefined,
-    remarks: l.remarks || undefined,
-    showOnWebsite: l.showOnWebsite,
+    hsnCode: l.hsnCode.trim() || undefined,
+    remarks: l.remarks.trim() || undefined,
+    // Always sent as an explicit boolean: the API default (true) applies only when the field is missing.
+    showOnWebsite: l.showOnWebsite === true,
     isBulkItem: l.isBulkItem,
     quantity: l.isBulkItem ? num(l.quantity) : 1,
 });
 
 // ── Small field helpers ──────────────────────────────────────────────────────
 
-const Field = ({ label, children, hint }: { label: string; children: React.ReactNode; hint?: React.ReactNode }) => (
-    <div className="space-y-1">
-        <Label className="text-xs text-muted-foreground">{label}</Label>
+const Field = ({ label, children, hint, className }: {
+    label: React.ReactNode; children: React.ReactNode; hint?: React.ReactNode; className?: string;
+}) => (
+    <div className={`space-y-1 ${className ?? ""}`}>
+        <Label className="text-xs text-muted-foreground whitespace-nowrap">{label}</Label>
         {children}
         {hint}
     </div>
@@ -346,7 +356,7 @@ export const ReceiveStock = () => {
     const silverPurities: string[] = shopLookup?.silverPurity ?? lookupData?.silverPurity ?? ["925", "999"];
     const goldPurities: string[] = purities?.goldPurity ?? [];
     const diamondPurities: string[] = purities?.diamondPurity ?? [];
-    const categoryOptions = getStockCategoryOptions(categories);
+    const categoryOptions = useMemo(() => getStockCategoryOptions(categories), [categories]);
 
     // ── State ───────────────────────────────────────────────────────────────
     // Draft: browser-local, per user, cleared on save (OD-11). Read once, before the first render.
@@ -364,6 +374,8 @@ export const ReceiveStock = () => {
     const [serverErrors, setServerErrors] = useState<PurchaseReceiptLineError[]>([]);
     const [saved, setSaved] = useState<PurchaseReceiptSaveResult | null>(null);
     const [printing, setPrinting] = useState(false);
+    const [vendorDialogOpen, setVendorDialogOpen] = useState(false);
+    const [categoryDialogOpen, setCategoryDialogOpen] = useState(false);
     const grossRef = useRef<HTMLInputElement>(null);
 
     const createMutation = useCreatePurchaseReceipt();
@@ -390,8 +402,19 @@ export const ReceiveStock = () => {
         return { ...p, purchaseGoldRate: row ? String(row.rate ?? "") : "" };
     };
 
+    /** Category-based HSN suggestion (src/lib/stock/hsnSuggestion.ts): applied only while the HSN is empty or still the
+     *  automatic value, so a typed HSN is never overwritten. */
+    const withHsn = (p: LineDraft): LineDraft => {
+        const auto = p.hsnCode.trim() === "" || p.hsnCode === (p.hsnSuggested ?? "");
+        if (!auto) return p;
+        const s = suggestHsn(p.category, p.metal, categories);
+        return { ...p, hsnCode: s, hsnSuggested: s };
+    };
+
+    const onCategoryChange = (category: string) => setPanel((p) => withHsn({ ...p, category }));
+
     const onMetalChange = (metal: string) => {
-        setPanel((p) => {
+        setPanel((p) => withHsn((() => {
             let next: LineDraft = { ...p, metal };
             if (metal === "Others") {
                 next = { ...next, caratOrKT: "", diamondCarat: "", dPurityId: "", purchaseDiamondRate: "", clarity: "", color: "", cut: "", shape: "",
@@ -407,7 +430,7 @@ export const ReceiveStock = () => {
                 if (metal === "Diamond") next.showDiamond = true;
             }
             return next;
-        });
+        })()));
     };
 
     const onKtChange = (kt: string) => setPanel((p) => prefillMetalRate({ ...p, caratOrKT: kt }, kt));
@@ -436,7 +459,16 @@ export const ReceiveStock = () => {
         : { ...p, showDiamond: true });
 
     const panelComputed = useMemo(() => computeLine(panel, rates), [panel, rates]);
-    const computed = useMemo(() => lines.map((l) => computeLine(l, rates)), [lines, rates]);
+    // A line whose category can no longer take new stock (e.g. it just became a parent through Add Category, or was
+    // deactivated) is flagged before saving; the server rejects it too. Skipped until the category list has loaded.
+    const selectableCategories = useMemo(() => new Set(categoryOptions.map((o) => o.value)), [categoryOptions]);
+    const computed = useMemo(() => lines.map((l) => {
+        const c = computeLine(l, rates);
+        if (categories.length > 0 && l.category && !selectableCategories.has(l.category)) {
+            return { ...c, errors: [...c.errors, `Category "${l.category}" can't take new stock; choose another`] };
+        }
+        return c;
+    }), [lines, rates, categories.length, selectableCategories]);
 
     // ── Add / edit / copy / remove ──────────────────────────────────────────
     const addLine = (copy: boolean) => {
@@ -456,7 +488,8 @@ export const ReceiveStock = () => {
             setLines((ls) => [...ls, panel]);
         }
         setServerErrors([]);
-        setPanel(copy ? copyForNext(panel) : { ...emptyLine(), category: panel.category, metal: panel.metal, caratOrKT: panel.caratOrKT, purchaseGoldRate: panel.purchaseGoldRate });
+        // Add & Copy keeps the HSN (typed or suggested); plain Add starts a new item, so its HSN is suggested afresh.
+        setPanel(copy ? copyForNext(panel) : withHsn({ ...emptyLine(), category: panel.category, metal: panel.metal, caratOrKT: panel.caratOrKT, purchaseGoldRate: panel.purchaseGoldRate }));
         setTimeout(() => grossRef.current?.focus(), 0);
     };
 
@@ -597,7 +630,10 @@ export const ReceiveStock = () => {
                         <h2 className="text-xl font-semibold">{saved.alreadySaved ? "Already saved" : "Saved"}: {saved.receiptNo}</h2>
                         <p className="text-sm text-gray-600">
                             {saved.calcPieces} piece(s) in {saved.lines.length} line(s), purchase amount {money(saved.calcAmount)}.
-                            The pieces are pending Sale Approval.
+                        </p>
+                        {/* Receiving = approval (§0.10.12): the server made every item Available in the same transaction. */}
+                        <p className="text-sm font-medium text-green-800 bg-green-50 border border-green-200 rounded-md px-3 py-2">
+                            All items are Available for sale. No Sale Approval step is needed.
                         </p>
                         <div className="text-sm">
                             Tags: {saved.lines.map((l) => l.tagNumber).join(", ")}
@@ -606,9 +642,6 @@ export const ReceiveStock = () => {
                             <Button onClick={onPrintAll} disabled={printing}>
                                 {printing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Printer className="h-4 w-4 mr-2" />}
                                 Print all tags
-                            </Button>
-                            <Button variant="outline" onClick={() => navigate(`/admin/sale-item-availability?receipt=${saved.id}&receiptNo=${encodeURIComponent(saved.receiptNo)}`)}>
-                                Open in Sale Approval
                             </Button>
                             <Button variant="outline" onClick={() => navigate(`/admin/purchase-receipts/${saved.id}`)}>View receipt</Button>
                             <Button variant="outline" onClick={startNew}>New receipt</Button>
@@ -653,12 +686,20 @@ export const ReceiveStock = () => {
                 <div className="bg-white border rounded-md p-4 space-y-3">
                     <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
                         <Field label="Vendor *">
-                            <SearchableSelect
-                                value={header.vendorId ?? undefined}
-                                onChange={(v) => setH("vendorId", toId(v))}
-                                placeholder="Select vendor"
-                                options={vendors.map((v) => ({ value: v.id, label: v.name }))}
-                            />
+                            <div className="flex gap-2">
+                                <div className="flex-1 min-w-0">
+                                    <SearchableSelect
+                                        value={header.vendorId ?? undefined}
+                                        onChange={(v) => setH("vendorId", toId(v))}
+                                        placeholder="Select vendor"
+                                        options={vendors.map((v) => ({ value: v.id, label: v.name }))}
+                                    />
+                                </div>
+                                <Button type="button" variant="outline" size="icon" className="shrink-0 h-9 w-9" title="Add new vendor"
+                                    aria-label="Add new vendor" onClick={() => setVendorDialogOpen(true)}>
+                                    <Plus className="h-4 w-4" />
+                                </Button>
+                            </div>
                         </Field>
                         <Field
                             label="Invoice no *"
@@ -704,63 +745,87 @@ export const ReceiveStock = () => {
 
                 {/* ── Item entry ── */}
                 <div className="bg-white border rounded-md p-4 space-y-3" onKeyDown={onPanelKeyDown}>
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                         <h2 className="text-sm font-semibold text-gray-700">{editingUid ? "Edit item" : "Item entry"}</h2>
-                        {editingUid && <Button variant="ghost" size="sm" onClick={() => { setEditingUid(null); setPanel(emptyLine()); }}>Cancel edit</Button>}
+                        <div className="inline-flex rounded-md border overflow-hidden" role="group" aria-label="Item type">
+                            <button type="button" onClick={() => setItemType(false)}
+                                className={`px-3 py-1 text-sm ${!p.isBulkItem ? "bg-yellow-400 font-semibold" : "bg-white text-gray-600"}`}>
+                                Individual piece
+                            </button>
+                            <button type="button" onClick={() => setItemType(true)}
+                                className={`px-3 py-1 text-sm border-l ${p.isBulkItem ? "bg-yellow-400 font-semibold" : "bg-white text-gray-600"}`}>
+                                Bulk item
+                            </button>
+                        </div>
+                        {editingUid && <Button variant="ghost" size="sm" className="ml-auto" onClick={() => { setEditingUid(null); setPanel(emptyLine()); }}>Cancel edit</Button>}
                     </div>
-                    <div className="inline-flex rounded-md border overflow-hidden" role="group" aria-label="Item type">
-                        <button type="button" onClick={() => setItemType(false)}
-                            className={`px-4 py-1.5 text-sm ${!p.isBulkItem ? "bg-yellow-400 font-semibold" : "bg-white text-gray-600"}`}>
-                            Individual piece
-                        </button>
-                        <button type="button" onClick={() => setItemType(true)}
-                            className={`px-4 py-1.5 text-sm border-l ${p.isBulkItem ? "bg-yellow-400 font-semibold" : "bg-white text-gray-600"}`}>
-                            Bulk item
-                        </button>
-                    </div>
-                    <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
-                        <Field label="Category *">
-                            <SearchableSelect value={p.category} onChange={(v) => setP("category", v ? String(v) : "")} placeholder="Category" options={categoryOptions} />
+                    {/* Primary details: widths follow the value, not an equal grid. Category / Item / Remarks stretch; short codes stay narrow. */}
+                    <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
+                        <Field label="Category *" className="w-full sm:w-auto sm:flex-1 sm:min-w-[13rem] lg:max-w-[18rem]">
+                            <div className="flex gap-2">
+                                <div className="flex-1 min-w-0">
+                                    <SearchableSelect value={p.category} onChange={(v) => onCategoryChange(v ? String(v) : "")} placeholder="Category" options={categoryOptions} />
+                                </div>
+                                <Button type="button" variant="outline" size="icon" className="shrink-0 h-9 w-9" title="Add new category"
+                                    aria-label="Add new category" onClick={() => setCategoryDialogOpen(true)}>
+                                    <Plus className="h-4 w-4" />
+                                </Button>
+                            </div>
                         </Field>
-                        <Field label="Item *">
+                        <Field label="Item *" className="w-full sm:w-auto sm:flex-1 sm:min-w-[11rem] lg:max-w-[16rem]">
                             <SearchableSelect value={p.itemName} onChange={(v) => setP("itemName", v ? String(v) : "")} placeholder="Item name"
                                 options={stockItems.filter(Boolean).map((i: string) => ({ value: i, label: i }))} allowCustomValue />
                         </Field>
-                        <Field label="Metal *">
+                        <Field label="Metal *" className="w-28">
                             <SimpleSelect value={p.metal} onChange={onMetalChange} options={metalTypes} placeholder="Metal" />
                         </Field>
                         {!others && p.metal !== "Platinum" && (
-                            <Field label="Purity *" hint={pc.purity != null && <span className="text-[11px] text-blue-700">{pc.purity}%</span>}>
+                            <Field className="w-24"
+                                label={<>Purity *{pc.purity != null && <span className="ml-1 text-blue-700">{pc.purity}%</span>}</>}>
                                 <SimpleSelect value={p.caratOrKT} onChange={onKtChange} options={ktOptions} placeholder="KT" />
                             </Field>
                         )}
-                        <Field label={p.isBulkItem ? "Batch gross (g) *" : "Gross (g) *"}>
+                        <Field label={p.isBulkItem ? "Batch gross (g) *" : "Gross (g) *"} className="w-28">
                             <WeightInput inputRef={grossRef} value={p.grossWeight} onChange={(v) => setP("grossWeight", v)} />
                         </Field>
                         {p.isBulkItem ? (
-                            <Field label="Quantity (pieces) *">
+                            <Field label="Qty (pcs) *" className="w-20">
                                 <Input value={p.quantity} inputMode="numeric" onChange={(e) => setP("quantity", e.target.value.replace(/\D/g, ""))} />
                             </Field>
                         ) : (
-                            <Field label="HUID">
+                            <Field label="HUID" className="w-28">
                                 <Input value={p.huid} maxLength={50} onChange={(e) => setP("huid", e.target.value.toUpperCase())} />
                             </Field>
                         )}
+                        <Field className="w-24"
+                            label={<>HSN{p.hsnCode && p.hsnCode === p.hsnSuggested && <span className="ml-1 text-blue-700" title="Suggested from the category; you can change it">auto</span>}</>}>
+                            <Input value={p.hsnCode} maxLength={20} inputMode="numeric" onChange={(e) => setP("hsnCode", e.target.value)} />
+                        </Field>
+                        <Field label="Remarks" className="w-full sm:w-auto sm:flex-1 sm:min-w-[10rem] lg:max-w-[18rem]">
+                            <Input value={p.remarks} placeholder="Optional" onChange={(e) => setP("remarks", e.target.value)} />
+                        </Field>
+                        <label
+                            className={`h-9 px-3 flex items-center gap-2 rounded-md border cursor-pointer select-none whitespace-nowrap ${p.showOnWebsite ? "border-green-600 bg-green-50" : "bg-white"}`}
+                            title={p.showOnWebsite ? "This item will be shown on the website" : "This item will not be shown on the website"}
+                        >
+                            <Switch checked={p.showOnWebsite} onCheckedChange={(v) => setP("showOnWebsite", v)} aria-label="Show on website" />
+                            <span className="text-sm">Show on website</span>
+                            <span className={`text-xs font-semibold ${p.showOnWebsite ? "text-green-700" : "text-gray-500"}`}>{p.showOnWebsite ? "On" : "Off"}</span>
+                        </label>
                     </div>
-                    <div className="text-sm text-gray-700">
-                        {p.isBulkItem && <span className="text-gray-500">Batch totals: </span>}
-                        Net <b>{fmt3(pc.net)}</b> · Pure <b>{fmt3(pc.pure)}</b>
-                        {pc.diamondWeight > 0 && <> · Diamond wt <b>{fmt3(pc.diamondWeight)}</b> g</>}
-                        <span className="text-gray-400"> (auto)</span>
-                    </div>
-
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                         {!others && (
                             <Button type="button" size="sm" variant={p.showDiamond || p.metal === "Diamond" ? "default" : "outline"} onClick={toggleDiamond}>◆ Diamond</Button>
                         )}
                         {!others && (
                             <Button type="button" size="sm" variant={p.showStone ? "default" : "outline"} onClick={toggleStone}>● Stone</Button>
                         )}
+                        <span className="text-sm text-gray-700 sm:ml-2">
+                            {p.isBulkItem && <span className="text-gray-500">Batch totals: </span>}
+                            Net <b>{fmt3(pc.net)}</b> · Pure <b>{fmt3(pc.pure)}</b>
+                            {pc.diamondWeight > 0 && <> · Diamond wt <b>{fmt3(pc.diamondWeight)}</b> g</>}
+                            <span className="text-gray-400"> (auto)</span>
+                        </span>
                     </div>
 
                     {(p.showDiamond || p.metal === "Diamond") && !others && (
@@ -834,19 +899,12 @@ export const ReceiveStock = () => {
                         {!isMrp(p.pricingModel) && <p className="text-xs text-gray-500 mt-2">The tag price is calculated on save, exactly as the Calculate button does.</p>}
                     </Section>
 
-                    <Section title="More" open={openMore} onToggle={() => setOpenMore((o) => !o)}>
-                        <div className="grid grid-cols-2 md:grid-cols-6 gap-3 items-end">
-                            <Field label="Brand">
+                    <Section title={`More · Brand${p.brand ? `: ${p.brand}` : ""}`} open={openMore} onToggle={() => setOpenMore((o) => !o)}>
+                        <div className="flex flex-wrap gap-3">
+                            <Field label="Brand" className="w-56">
                                 <SearchableSelect value={p.brand} onChange={(v) => setP("brand", v ? String(v) : "")} placeholder="Brand"
                                     options={brands.filter(Boolean).map((b: string) => ({ value: b, label: b }))} allowCustomValue />
                             </Field>
-                            <Field label="HSN"><Input value={p.hsnCode} onChange={(e) => setP("hsnCode", e.target.value)} /></Field>
-                            <Field label="Remarks"><Input value={p.remarks} onChange={(e) => setP("remarks", e.target.value)} /></Field>
-                            <div className="flex items-center gap-2 h-10">
-                                <Switch checked={p.showOnWebsite} onCheckedChange={(v) => setP("showOnWebsite", v)} />
-                                <span className="text-sm">Show on website</span>
-                            </div>
-
                         </div>
                     </Section>
 
@@ -877,6 +935,7 @@ export const ReceiveStock = () => {
                                         <th className="py-1 pr-2">#</th><th className="pr-2">Category</th><th className="pr-2">Item</th><th className="pr-2">Metal/KT</th>
                                         <th className="pr-2 text-right">Qty</th><th className="pr-2 text-right">Gross</th><th className="pr-2 text-right">Net</th>
                                         <th className="pr-2 text-right">Pure</th><th className="pr-2 text-right">Dia ct</th><th className="pr-2">HUID</th>
+                                        <th className="pr-2">HSN</th><th className="pr-2">Website</th>
                                         <th className="pr-2 text-right">Amount</th><th></th>
                                     </tr>
                                 </thead>
@@ -897,6 +956,10 @@ export const ReceiveStock = () => {
                                                 <td className="pr-2 text-right">{fmt3(c.pure)}</td>
                                                 <td className="pr-2 text-right">{num(l.diamondCarat) > 0 ? fmt3(num(l.diamondCarat)) : "–"}</td>
                                                 <td className="pr-2">{l.huid || "–"}</td>
+                                                <td className="pr-2">{l.hsnCode || "–"}</td>
+                                                <td className="pr-2">
+                                                    {l.showOnWebsite ? <span className="text-green-700 font-medium">Shown</span> : <span className="text-gray-500">Hidden</span>}
+                                                </td>
                                                 <td className="pr-2 text-right">{money(c.amount.total)}</td>
                                                 <td className="whitespace-nowrap text-right">
                                                     <Button variant="ghost" size="icon" title="Edit" onClick={() => editLine(l)}><Pencil className="h-4 w-4" /></Button>
@@ -933,6 +996,22 @@ export const ReceiveStock = () => {
                 </div>
             </div>
 
+            {/* ── Quick-add dialogs: rendered here, outside the item panel, so Enter inside a dialog never reaches the
+                 panel's Enter = "Add item" handler (React events bubble out of portals). They only set the selection;
+                 the header, the item lines and the rest of the item being entered are untouched. ── */}
+            <VendorQuickAddDialog
+                open={vendorDialogOpen}
+                onOpenChange={setVendorDialogOpen}
+                vendors={vendors}
+                onCreated={(v) => { if (v) setH("vendorId", v.id); }}
+            />
+            <CategoryQuickAddDialog
+                open={categoryDialogOpen}
+                onOpenChange={setCategoryDialogOpen}
+                categories={categories}
+                onCreated={(name) => { if (name) onCategoryChange(name); }}
+            />
+
             {/* ── Review ── */}
             {reviewing && (
                 <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
@@ -943,7 +1022,12 @@ export const ReceiveStock = () => {
                             <div>Receiving shop: <b>{shopName}</b></div>
                             <div>{lines.length} line(s), {totals.pieces} piece(s) · Gross {fmt3(totals.gross)} · Net {fmt3(totals.net)} · Pure {fmt3(totals.pure)} · Dia {fmt3(totals.carat)} ct</div>
                             <div>Taxable amount: <b>{money(totals.amount)}</b> · Tax (entered): <b>{money(totals.tax)}</b> · Invoice total: <b>{money(totals.total)}</b></div>
+                            <div>Show on website: <b>{lines.filter((l) => l.showOnWebsite).length}</b> of {lines.length} line(s)</div>
                         </div>
+                        <p className="text-sm text-gray-700">
+                            Saving completes receiving and approval: <b>all {lines.length} line(s) become Available for sale immediately</b>
+                            {lines.some((l) => l.showOnWebsite) && <> and the ones marked Show on website can appear on the website</>}.
+                        </p>
                         <p className="text-xs text-gray-500">Weights, tag numbers, purchase amounts and tag prices are recalculated by the server.</p>
                         <div className="flex justify-end gap-2">
                             <Button variant="outline" onClick={() => setReviewing(false)} disabled={createMutation.isPending}>Back</Button>
