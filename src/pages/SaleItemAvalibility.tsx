@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { CheckCircle, FileText, CheckSquare, Square, Filter, RotateCcw, Grid3x3, Table as TableIcon, Trash2, Loader2 } from "lucide-react";
 import { format } from "date-fns";
@@ -71,6 +72,19 @@ export const SaleItemAvailability = () => {
     sortOrder: "desc" as "asc" | "desc",
   });
 
+  // Receipt filter (SA-1): opened from a purchase receipt as ?receipt=<id>; the pending rows carry purchaseReceiptId.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const receiptFilter = Number(searchParams.get("receipt")) || null;
+  const receiptFilterLabel = searchParams.get("receiptNo") || (receiptFilter ? `Receipt #${receiptFilter}` : "");
+  const clearReceiptFilter = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete("receipt");
+    next.delete("receiptNo");
+    setSearchParams(next, { replace: true });
+    setSelectedItems([]);
+    setPage(1);
+  };
+
   // API Calls
   const { data: stockItems = [], isLoading } = useStockNotInAvailability();
   const approveMutation = useApproveSaleItems();
@@ -110,6 +124,9 @@ export const SaleItemAvailability = () => {
   const filteredAndSortedItems = useMemo(() => {
     return stockItems
       .filter((item: any) => {
+        if (receiptFilter && item.purchaseReceiptId !== receiptFilter) {
+          return false;
+        }
         if (categoryFilterNames && !categoryFilterNames.has(item.category)) {
           return false;
         }
@@ -136,7 +153,7 @@ export const SaleItemAvailability = () => {
         const dateB = new Date(b.createDate).getTime();
         return appliedFilters.sortOrder === "asc" ? dateA - dateB : dateB - dateA;
       });
-  }, [stockItems, appliedFilters, categoryFilterNames]);
+  }, [stockItems, appliedFilters, categoryFilterNames, receiptFilter]);
 
   // Pagination logic
   const totalPages = Math.ceil(filteredAndSortedItems.length / pageSize) || 1;
@@ -211,6 +228,7 @@ export const SaleItemAvailability = () => {
 
   // Check if any filters are applied
   const hasActiveFilters =
+    receiptFilter ||
     appliedFilters.category ||
     appliedFilters.brand ||
     appliedFilters.vendorId ||
@@ -581,6 +599,14 @@ export const SaleItemAvailability = () => {
         {hasActiveFilters && (
           <div className="flex flex-wrap gap-2 text-xs pt-3 border-t mt-3">
             <span className="text-gray-600 font-medium self-center">Active:</span>
+            {receiptFilter && (
+              <span className="px-2 py-1 bg-yellow-100 text-yellow-900 rounded-full inline-flex items-center gap-1">
+                {receiptFilterLabel}
+                <button type="button" onClick={clearReceiptFilter} className="ml-1 font-bold" title="Show all pending items">
+                  ×
+                </button>
+              </span>
+            )}
             {appliedFilters.category && (
               <span className="px-2 py-1 bg-blue-100 text-blue-800 rounded-full">
                 {appliedFilters.category}

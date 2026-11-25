@@ -1,0 +1,962 @@
+// Stock → Receive Stock: a supplier purchase receipt (docs/Stock/PURCHASE_RECEIVING_DISCOVERY.md §0.4).
+// One header, one reusable item-entry panel, an item list, a summary/reconciliation and one save call.
+// Stock → New/Edit and Excel import are not touched; the weight rules come from src/lib/stock/stockWeights.ts and the
+// server recomputes every derived value on save.
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { isAxiosError } from "axios";
+import { Copy, Loader2, PackagePlus, Pencil, Printer, Save, Trash2, Undo2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
+import { DateInput } from "@/components/ui/DatePicker";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { toast } from "@/components/ui/toast";
+import { useAuth } from "@/contexts/AuthContext";
+import { useAllVendors } from "@/hooks/useVendor";
+import { useShops, useShopLookup } from "@/hooks/useShop";
+import { useAllLookUp, useAllBrand, useAllSockItems } from "@/hooks/useLookup";
+import { useAllCategory, getStockCategoryOptions } from "@/hooks/useCategory";
+import { useCurrentRates, useCurrentRatePurities, type CurrentRate } from "@/hooks/useCurruntrate";
+import {
+    useCreatePurchaseReceipt,
+    usePurchaseReceiptInvoiceCheck,
+    printTags,
+    type CreatePurchaseReceiptRequest,
+    type PurchaseReceiptLineError,
+    type PurchaseReceiptLineRequest,
+    type PurchaseReceiptSaveResult,
+} from "@/hooks/usePurchaseReceipt";
+import {
+    calcNetWeight,
+    calcPureWeight,
+    calcPurchaseAmount,
+    caratToGram,
+    roundMoney,
+    roundWeightInput,
+    purityPercentFor,
+    PLATINUM_KT,
+    type PurchaseAmountResult,
+} from "@/lib/stock/stockWeights";
+
+// ── Types ────────────────────────────────────────────────────────────────────
+
+interface LineDraft {
+    uid: string;
+    category: string;
+    itemName: string;
+    metal: string;
+    caratOrKT: string;
+    huid: string;
+    grossWeight: string;
+    stoneWeight: string;
+    diamondCarat: string;
+    dPurityId: string;
+    clarity: string;
+    color: string;
+    cut: string;
+    shape: string;
+    stoneName: string;
+    stonePrice: string;
+    purchaseGoldRate: string;
+    purchaseMakingCharge: string;
+    purchaseMakingChargeType: string;
+    purchaseDiamondRate: string;
+    purchaseStonePrice: string;
+    pricingModel: string;
+    salePrice: string;
+    saleMakingCharge: string;
+    saleMakingChargeType: string;
+    saleDiscountOnMaking: string;
+    saleDiscountType: string;
+    brand: string;
+    hsnCode: string;
+    remarks: string;
+    showOnWebsite: boolean;
+    isBulkItem: boolean;
+    quantity: string;
+    // UI only: which optional sections are open.
+    showDiamond: boolean;
+    showStone: boolean;
+}
+
+interface HeaderDraft {
+    vendorId: number | null;
+    shopId: number | null;
+    supplierInvoiceNo: string;
+    supplierInvoiceDate: string | null;
+    /** Tax as printed on the supplier invoice (entered; no purchase tax rule exists). Everything else is calculated. */
+    invoiceTaxAmount: string;
+    remarks: string;
+}
+
+interface Draft {
+    header: HeaderDraft;
+    lines: LineDraft[];
+    clientRequestId: string;
+}
+
+interface Computed {
+    diamondWeight: number;
+    net: number;
+    pure: number;
+    purity: number | null;
+    amount: PurchaseAmountResult;
+    errors: string[];
+}
+
+const CLARITY = ["IF", "VVS1", "VVS2", "VS1", "VS2", "SI1", "SI2", "I1", "I2"];
+const COLORS = ["D", "E", "F", "G"];
+const CUTS = ["EXCELLENT", "VERY_GOOD", "GOOD"];
+const SHAPES = ["ROUND", "OVAL", "PEAR", "MARQUISE"];
+
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
+const num = (s: string | number | null | undefined) => {
+    const n = Number(s);
+    return Number.isFinite(n) ? n : 0;
+};
+const optNum = (s: string) => (s.trim() === "" ? null : num(s));
+const isMrp = (m: string) => m.trim().toUpperCase() === "MRP";
+// Never render "NaN": a non-finite value shows as a dash.
+const fmt3 = (n: number) => (Number.isFinite(n) ? n.toFixed(3) : "–");
+const money = (n: number) =>
+    Number.isFinite(n) ? `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "–";
+/** A picker value as a positive id, or null (a free-text pick such as "abc" must not become NaN). */
+const toId = (v: string | number | undefined) => {
+    const n = Number(v);
+    return Number.isInteger(n) && n > 0 ? n : null;
+};
+const decimalInput = (value: string, decimals: number) => {
+    const cleaned = value.replace(/[^0-9.]/g, "");
+    const [int, ...rest] = cleaned.split(".");
+    if (rest.length === 0) return int.slice(0, 10);
+    return `${int.slice(0, 10)}.${rest.join("").slice(0, decimals)}`;
+};
+
+const emptyLine = (): LineDraft => ({
+    uid: uid(),
+    category: "", itemName: "", metal: "Gold", caratOrKT: "", huid: "",
+    grossWeight: "", stoneWeight: "", diamondCarat: "",
+    dPurityId: "", clarity: "", color: "", cut: "", shape: "",
+    stoneName: "", stonePrice: "",
+    purchaseGoldRate: "", purchaseMakingCharge: "", purchaseMakingChargeType: "",
+    purchaseDiamondRate: "", purchaseStonePrice: "",
+    pricingModel: "", salePrice: "",
+    saleMakingCharge: "", saleMakingChargeType: "", saleDiscountOnMaking: "", saleDiscountType: "",
+    brand: "", hsnCode: "", remarks: "",
+    showOnWebsite: true, // RC-4: the Stock → New default
+    isBulkItem: false, quantity: "1",
+    showDiamond: false, showStone: false,
+});
+
+const emptyHeader = (vendorId: number | null = null, shopId: number | null = null): HeaderDraft => ({
+    vendorId, shopId,
+    supplierInvoiceNo: "", supplierInvoiceDate: null,
+    invoiceTaxAmount: "",
+    remarks: "",
+});
+
+/** Add & Copy: keep what similar pieces share, clear what is per piece (§0.4.3). */
+const copyForNext = (l: LineDraft): LineDraft => ({
+    ...l,
+    uid: uid(),
+    grossWeight: "", stoneWeight: "", diamondCarat: "", huid: "", remarks: "", salePrice: "",
+    quantity: l.isBulkItem ? "" : "1",
+});
+
+const readDraft = (key: string): Draft | null => {
+    try {
+        const raw = localStorage.getItem(key);
+        if (!raw) return null;
+        const d = JSON.parse(raw) as Draft;
+        return d?.lines?.length || d?.header?.supplierInvoiceNo ? d : null;
+    } catch {
+        localStorage.removeItem(key);
+        return null;
+    }
+};
+
+const rateFor = (rates: Map<string, CurrentRate>, id: string) => rates.get(id.trim().toLowerCase()) ?? null;
+
+/** Live values and client-side checks; the server repeats all of them on save. */
+const computeLine = (l: LineDraft, rates: Map<string, CurrentRate>): Computed => {
+    const errors: string[] = [];
+    const others = l.metal === "Others";
+    const kt = others ? "" : l.metal === "Platinum" ? PLATINUM_KT : l.caratOrKT;
+    // Typed weights are taken as Stock → New takes them on leaving the field: Number(x.toFixed(3)).
+    const gross = roundWeightInput(l.grossWeight);
+    const stone = l.stoneName ? roundWeightInput(l.stoneWeight) : 0;
+    const carat = others ? 0 : roundWeightInput(l.diamondCarat);
+    const diamondWeight = caratToGram(carat);
+    const ktRow = kt ? rateFor(rates, kt) : null;
+    const purity = others ? 0 : purityPercentFor(l.metal, kt, ktRow?.purity ?? null);
+    const net = calcNetWeight(gross, stone, diamondWeight);
+    const pure = calcPureWeight(l.metal, purity ?? 0, net, diamondWeight);
+    const dRow = l.dPurityId ? rateFor(rates, l.dPurityId) : null;
+    const amount = calcPurchaseAmount({
+        netWeight: net,
+        diamondCarat: carat,
+        diamondWeight,
+        metalRate: num(l.purchaseGoldRate),
+        makingCharge: num(l.purchaseMakingCharge),
+        makingChargeType: l.purchaseMakingChargeType,
+        diamondRate: l.dPurityId ? num(l.purchaseDiamondRate) : 0,
+        diamondRateUnit: dRow?.unit ?? null,
+        stonePrice: l.stoneName ? num(l.purchaseStonePrice) : 0,
+    });
+
+    if (!l.category) errors.push("Category");
+    if (!l.itemName.trim()) errors.push("Item name");
+    if (!l.metal) errors.push("Metal");
+    if (!others && l.metal && !kt) errors.push("Purity (KT)");
+    if (!others && kt && purity == null) errors.push(`No purity % known for ${l.metal} ${kt}`);
+    if (gross < 0 || stone < 0 || carat < 0) errors.push("Weights cannot be negative");
+    // Stock → New rules: gross at least 0.001 (MRP excepted), stone weight not above gross.
+    if (!isMrp(l.pricingModel) && gross < 0.001) errors.push("Gross weight");
+    if (stone > gross) errors.push("Stone weight cannot be more than gross");
+    if ((carat > 0 || l.metal === "Diamond") && !l.dPurityId) errors.push("Diamond purity");
+    if (isMrp(l.pricingModel)) {
+        if (l.isBulkItem) errors.push("An MRP item cannot be bulk");
+        if (num(l.salePrice) <= 0) errors.push("MRP");
+    }
+    if (l.isBulkItem && num(l.quantity) < 1) errors.push("Bulk quantity");
+    if (amount.error) errors.push(amount.error);
+    return { diamondWeight, net, pure, purity, amount, errors };
+};
+
+const toRequestLine = (l: LineDraft): PurchaseReceiptLineRequest => ({
+    category: l.category,
+    itemName: l.itemName.trim(),
+    metal: l.metal,
+    caratOrKT: l.metal === "Others" ? "" : l.caratOrKT,
+    huid: l.isBulkItem ? undefined : l.huid.trim() || undefined, // a bulk batch has no HUID
+    grossWeight: roundWeightInput(l.grossWeight),
+    stoneWeight: l.stoneName ? roundWeightInput(l.stoneWeight) : 0,
+    diamondCarat: l.metal === "Others" ? 0 : roundWeightInput(l.diamondCarat),
+    dPurityId: l.dPurityId || undefined,
+    clarity: l.clarity || undefined,
+    color: l.color || undefined,
+    cut: l.cut || undefined,
+    shape: l.shape || undefined,
+    stoneName: l.stoneName || undefined,
+    stonePrice: l.stoneName ? num(l.stonePrice) : 0,
+    purchaseGoldRate: num(l.purchaseGoldRate),
+    purchaseMakingCharge: num(l.purchaseMakingCharge),
+    purchaseMakingChargeType: l.purchaseMakingChargeType || undefined,
+    purchaseDiamondRate: l.dPurityId ? num(l.purchaseDiamondRate) : 0,
+    purchaseStonePrice: l.stoneName ? num(l.purchaseStonePrice) : 0,
+    pricingModel: l.pricingModel || undefined,
+    salePrice: isMrp(l.pricingModel) ? num(l.salePrice) : undefined,
+    saleMakingCharge: optNum(l.saleMakingCharge),
+    saleMakingChargeType: l.saleMakingChargeType || null,
+    saleDiscountOnMaking: optNum(l.saleDiscountOnMaking),
+    saleDiscountType: l.saleDiscountType || null,
+    brand: l.brand || undefined,
+    hsnCode: l.hsnCode || undefined,
+    remarks: l.remarks || undefined,
+    showOnWebsite: l.showOnWebsite,
+    isBulkItem: l.isBulkItem,
+    quantity: l.isBulkItem ? num(l.quantity) : 1,
+});
+
+// ── Small field helpers ──────────────────────────────────────────────────────
+
+const Field = ({ label, children, hint }: { label: string; children: React.ReactNode; hint?: React.ReactNode }) => (
+    <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">{label}</Label>
+        {children}
+        {hint}
+    </div>
+);
+
+const ReadOnly = ({ value }: { value: string }) => (
+    <div className="h-10 px-3 flex items-center rounded-md border bg-gray-50 text-sm font-medium">{value}</div>
+);
+
+/** Weight / carat input exactly like Stock → New: free typing, rounded with Number(x.toFixed(3)) when the field is left. */
+const WeightInput = ({ value, onChange, inputRef }: {
+    value: string; onChange: (v: string) => void; inputRef?: React.Ref<HTMLInputElement>;
+}) => (
+    <Input
+        ref={inputRef}
+        type="number"
+        step="0.001"
+        min={0}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={(e) => {
+            const v = roundWeightInput(e.target.value);
+            onChange(v === 0 ? "" : String(v));
+        }}
+    />
+);
+
+const SimpleSelect = ({ value, onChange, options, placeholder }: {
+    value: string; onChange: (v: string) => void; options: string[]; placeholder: string;
+}) => (
+    <Select value={value || undefined} onValueChange={onChange}>
+        <SelectTrigger><SelectValue placeholder={placeholder} /></SelectTrigger>
+        <SelectContent>
+            {options.map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}
+        </SelectContent>
+    </Select>
+);
+
+const Section = ({ title, open, onToggle, children }: { title: string; open: boolean; onToggle: () => void; children: React.ReactNode }) => (
+    <div className="border rounded-md">
+        <button type="button" onClick={onToggle} className="w-full text-left px-3 py-2 text-sm font-medium text-gray-700 flex justify-between">
+            <span>{open ? "▾" : "▸"} {title}</span>
+        </button>
+        {open && <div className="px-3 pb-3">{children}</div>}
+    </div>
+);
+
+// ── Page ─────────────────────────────────────────────────────────────────────
+
+export const ReceiveStock = () => {
+    const navigate = useNavigate();
+    const { user } = useAuth();
+    const draftKey = `jrs.receiveStock.draft.${user?.username ?? "anon"}`;
+
+    const { data: vendorsResponse = [] } = useAllVendors();
+    const vendors = (Array.isArray(vendorsResponse) ? vendorsResponse : []).filter((v) => v.isActive !== false);
+    const { data: shopsResponse } = useShops({ pageSize: 1000 });
+    const shops = shopsResponse?.data || [];
+    const { data: lookupData } = useAllLookUp();
+    const { data: shopLookup } = useShopLookup();
+    const { data: categories = [] } = useAllCategory();
+    const { data: brands = [] } = useAllBrand();
+    const { data: stockItems = [] } = useAllSockItems();
+    const { data: purities } = useCurrentRatePurities();
+    const { data: allRates = [] } = useCurrentRates();
+    const rates = useMemo(() => {
+        const m = new Map<string, CurrentRate>();
+        for (const r of allRates) if (r?.id) m.set(String(r.id).trim().toLowerCase(), r);
+        return m;
+    }, [allRates]);
+
+    const metalTypes: string[] = lookupData?.metalTypes ?? ["Gold", "Silver", "Platinum", "Diamond", "Others"];
+    const makingTypes: string[] = shopLookup?.makingChargeTypes ?? lookupData?.makingChargeTypes ?? ["%", "Fixed"];
+    const discountTypes: string[] = shopLookup?.discountTypes ?? lookupData?.discountTypes ?? ["%", "Fixed"];
+    const pricingModels: string[] = lookupData?.pricingModel ?? shopLookup?.pricingModel ?? [];
+    const stoneTypes: string[] = shopLookup?.stoneTypes ?? lookupData?.stoneTypes ?? [];
+    const silverPurities: string[] = shopLookup?.silverPurity ?? lookupData?.silverPurity ?? ["925", "999"];
+    const goldPurities: string[] = purities?.goldPurity ?? [];
+    const diamondPurities: string[] = purities?.diamondPurity ?? [];
+    const categoryOptions = getStockCategoryOptions(categories);
+
+    // ── State ───────────────────────────────────────────────────────────────
+    // Draft: browser-local, per user, cleared on save (OD-11). Read once, before the first render.
+    const [restoredDraft] = useState<Draft | null>(() => readDraft(draftKey));
+    const [header, setHeader] = useState<HeaderDraft>(() => ({ ...emptyHeader(), ...restoredDraft?.header }));
+    const [lines, setLines] = useState<LineDraft[]>(() => restoredDraft?.lines ?? []);
+    const [clientRequestId, setClientRequestId] = useState<string>(() => restoredDraft?.clientRequestId || uid());
+    const [panel, setPanel] = useState<LineDraft>(emptyLine());
+    const [editingUid, setEditingUid] = useState<string | null>(null);
+    const [openRates, setOpenRates] = useState(false);
+    const [openSale, setOpenSale] = useState(false);
+    const [openMore, setOpenMore] = useState(false);
+    const [removed, setRemoved] = useState<{ line: LineDraft; index: number } | null>(null);
+    const [reviewing, setReviewing] = useState(false);
+    const [serverErrors, setServerErrors] = useState<PurchaseReceiptLineError[]>([]);
+    const [saved, setSaved] = useState<PurchaseReceiptSaveResult | null>(null);
+    const [printing, setPrinting] = useState(false);
+    const grossRef = useRef<HTMLInputElement>(null);
+
+    const createMutation = useCreatePurchaseReceipt();
+    const invoiceCheck = usePurchaseReceiptInvoiceCheck(header.vendorId, header.supplierInvoiceNo);
+
+    useEffect(() => {
+        if (restoredDraft) toast.success("Unsaved receipt draft restored");
+    }, [restoredDraft]);
+
+    useEffect(() => {
+        if (saved) return;
+        const t = setTimeout(() => {
+            if (lines.length === 0 && !header.supplierInvoiceNo) localStorage.removeItem(draftKey);
+            else localStorage.setItem(draftKey, JSON.stringify({ header, lines, clientRequestId } satisfies Draft));
+        }, 400);
+        return () => clearTimeout(t);
+    }, [header, lines, clientRequestId, draftKey, saved]);
+
+    // ── Panel field changes (with the Stock → New prefills) ─────────────────
+    const setP = <K extends keyof LineDraft>(key: K, value: LineDraft[K]) => setPanel((p) => ({ ...p, [key]: value }));
+
+    const prefillMetalRate = (p: LineDraft, kt: string): LineDraft => {
+        const row = kt ? rateFor(rates, kt) : null;
+        return { ...p, purchaseGoldRate: row ? String(row.rate ?? "") : "" };
+    };
+
+    const onMetalChange = (metal: string) => {
+        setPanel((p) => {
+            let next: LineDraft = { ...p, metal };
+            if (metal === "Others") {
+                next = { ...next, caratOrKT: "", diamondCarat: "", dPurityId: "", purchaseDiamondRate: "", clarity: "", color: "", cut: "", shape: "",
+                    stoneName: "", stoneWeight: "", stonePrice: "", purchaseStonePrice: "", purchaseGoldRate: "", showDiamond: false, showStone: false };
+            } else if (metal === "Platinum") {
+                next = prefillMetalRate({ ...next, caratOrKT: PLATINUM_KT }, PLATINUM_KT);
+            } else if (metal === "Silver") {
+                const kt = silverPurities.includes(p.caratOrKT) ? p.caratOrKT : "999";
+                next = prefillMetalRate({ ...next, caratOrKT: kt }, kt);
+            } else if (metal === "Gold" || metal === "Diamond") {
+                const kt = goldPurities.includes(p.caratOrKT) ? p.caratOrKT : "";
+                next = prefillMetalRate({ ...next, caratOrKT: kt }, kt);
+                if (metal === "Diamond") next.showDiamond = true;
+            }
+            return next;
+        });
+    };
+
+    const onKtChange = (kt: string) => setPanel((p) => prefillMetalRate({ ...p, caratOrKT: kt }, kt));
+
+    const onDiamondPurityChange = (id: string) => setPanel((p) => {
+        const row = rateFor(rates, id);
+        return { ...p, dPurityId: id, purchaseDiamondRate: row ? String(row.rate ?? "") : "" };
+    });
+
+    /** Individual piece: quantity 1, HUID allowed. Bulk item: quantity shown, weights are batch totals, no HUID. */
+    const setItemType = (bulk: boolean) => setPanel((x) => (x.isBulkItem === bulk ? x : {
+        ...x,
+        isBulkItem: bulk,
+        quantity: bulk ? "" : "1",
+        huid: bulk ? "" : x.huid,
+        // MRP items cannot be bulk (MrpPricing.ValidateEntry); leave the pricing model for the operator to change.
+    }));
+
+    const toggleStone = () => setPanel((p) => p.showStone
+        // Closing the stone section clears the stone (as the form does when the stone is cleared).
+        ? { ...p, showStone: false, stoneName: "", stoneWeight: "", stonePrice: "", purchaseStonePrice: "" }
+        : { ...p, showStone: true });
+
+    const toggleDiamond = () => setPanel((p) => p.metal === "Diamond" ? p : p.showDiamond
+        ? { ...p, showDiamond: false, diamondCarat: "", dPurityId: "", purchaseDiamondRate: "", clarity: "", color: "", cut: "", shape: "" }
+        : { ...p, showDiamond: true });
+
+    const panelComputed = useMemo(() => computeLine(panel, rates), [panel, rates]);
+    const computed = useMemo(() => lines.map((l) => computeLine(l, rates)), [lines, rates]);
+
+    // ── Add / edit / copy / remove ──────────────────────────────────────────
+    const addLine = (copy: boolean) => {
+        if (num(panel.grossWeight) <= 0 && !isMrp(panel.pricingModel)) {
+            toast.error("Enter the gross weight");
+            grossRef.current?.focus();
+            return;
+        }
+        if (panelComputed.errors.length > 0) {
+            toast.error(`Fix the item: ${panelComputed.errors.join(", ")}`);
+            return;
+        }
+        if (editingUid) {
+            setLines((ls) => ls.map((l) => (l.uid === editingUid ? { ...panel, uid: editingUid } : l)));
+            setEditingUid(null);
+        } else {
+            setLines((ls) => [...ls, panel]);
+        }
+        setServerErrors([]);
+        setPanel(copy ? copyForNext(panel) : { ...emptyLine(), category: panel.category, metal: panel.metal, caratOrKT: panel.caratOrKT, purchaseGoldRate: panel.purchaseGoldRate });
+        setTimeout(() => grossRef.current?.focus(), 0);
+    };
+
+    const onPanelKeyDown = (e: React.KeyboardEvent) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        addLine(e.ctrlKey || e.metaKey);
+    };
+
+    const editLine = (l: LineDraft) => {
+        setPanel(l);
+        setEditingUid(l.uid);
+        setTimeout(() => grossRef.current?.focus(), 0);
+    };
+
+    const duplicateLine = (l: LineDraft) => {
+        setPanel(copyForNext(l));
+        setEditingUid(null);
+        setTimeout(() => grossRef.current?.focus(), 0);
+    };
+
+    const removeLine = (index: number) => {
+        setRemoved({ line: lines[index], index });
+        setLines((ls) => ls.filter((_, i) => i !== index));
+        if (editingUid === lines[index].uid) { setEditingUid(null); setPanel(emptyLine()); }
+    };
+
+    const undoRemove = () => {
+        if (!removed) return;
+        setLines((ls) => [...ls.slice(0, removed.index), removed.line, ...ls.slice(removed.index)]);
+        setRemoved(null);
+    };
+
+    // ── Totals: the whole invoice summary is calculated from the items, except the tax ──────
+    // Sums are rounded back to the values' own precision so floating-point noise never shows.
+    const totals = useMemo(() => {
+        const taxable = roundMoney(computed.reduce((s, c) => s + c.amount.total, 0));
+        const tax = roundMoney(num(header.invoiceTaxAmount));
+        return {
+            pieces: lines.reduce((s, l) => s + (l.isBulkItem ? num(l.quantity) : 1), 0),
+            gross: Number(lines.reduce((s, l) => s + roundWeightInput(l.grossWeight), 0).toFixed(3)),
+            net: Number(computed.reduce((s, c) => s + c.net, 0).toFixed(3)),
+            pure: Number(computed.reduce((s, c) => s + c.pure, 0).toFixed(3)),
+            carat: Number(lines.reduce((s, l) => s + (l.metal === "Others" ? 0 : roundWeightInput(l.diamondCarat)), 0).toFixed(3)),
+            amount: taxable,
+            tax,
+            total: roundMoney(taxable + tax),
+        };
+    }, [lines, computed, header.invoiceTaxAmount]);
+    const headerErrors = [
+        !header.vendorId && "Vendor",
+        !header.shopId && "Receiving shop",
+        !header.supplierInvoiceNo.trim() && "Invoice no",
+        !header.supplierInvoiceDate && "Invoice date",
+        invoiceCheck.data?.exists && `Invoice already received as ${invoiceCheck.data.receiptNo}`,
+
+    ].filter(Boolean) as string[];
+    const invalidLines = computed.filter((c) => c.errors.length > 0).length;
+    const canSave = lines.length > 0 && headerErrors.length === 0 && invalidLines === 0 && !createMutation.isPending;
+
+    // ── Save ────────────────────────────────────────────────────────────────
+    const save = async () => {
+        if (!canSave) return;
+        setServerErrors([]);
+        const payload: CreatePurchaseReceiptRequest = {
+            clientRequestId,
+            vendorId: header.vendorId!,
+            shopId: header.shopId!,
+            supplierInvoiceNo: header.supplierInvoiceNo.trim(),
+            supplierInvoiceDate: header.supplierInvoiceDate!,
+            // Taxable amount and invoice total are calculated by the server; only the tax is entered.
+            invoiceTaxAmount: optNum(header.invoiceTaxAmount),
+            remarks: header.remarks.trim() || undefined,
+            lines: lines.map(toRequestLine),
+        };
+        try {
+            const result = await createMutation.mutateAsync(payload);
+            setSaved(result);
+            setReviewing(false);
+            localStorage.removeItem(draftKey);
+            toast.success(result.alreadySaved ? `Already saved as ${result.receiptNo}` : `Saved ${result.receiptNo}`);
+        } catch (err) {
+            setReviewing(false);
+            if (isAxiosError(err) && err.response?.status === 400 && Array.isArray(err.response.data?.errors)) {
+                setServerErrors(err.response.data.errors);
+                toast.error(err.response.data.message ?? "Fix the highlighted problems");
+            } else if (isAxiosError(err) && err.response?.status === 409) {
+                toast.error(err.response.data?.message ?? "This invoice was already received");
+                invoiceCheck.refetch();
+            } else {
+                toast.error((isAxiosError(err) && err.response?.data?.message) || "Saving failed. Nothing was saved; try again.");
+            }
+        }
+    };
+
+    const startNew = () => {
+        setHeader(emptyHeader(header.vendorId, header.shopId)); // keeps vendor and shop
+        setLines([]);
+        setPanel(emptyLine());
+        setEditingUid(null);
+        setSaved(null);
+        setRemoved(null);
+        setServerErrors([]);
+        setClientRequestId(uid());
+    };
+
+    const discardDraft = () => {
+        localStorage.removeItem(draftKey);
+        setHeader(emptyHeader());
+        setLines([]);
+        setPanel(emptyLine());
+        setEditingUid(null);
+        setClientRequestId(uid());
+    };
+
+    const onPrintAll = async () => {
+        if (!saved) return;
+        setPrinting(true);
+        try {
+            const { printed, failed } = await printTags(saved.lines.map((l) => l.itemId));
+            if (failed > 0) toast.error(`${failed} tag(s) could not be loaded; ${printed} sent to print`);
+        } finally {
+            setPrinting(false);
+        }
+    };
+
+    const setH = <K extends keyof HeaderDraft>(key: K, value: HeaderDraft[K]) => setHeader((h) => ({ ...h, [key]: value }));
+    const vendorName = vendors.find((v) => v.id === header.vendorId)?.name;
+    const shopName = shops.find((s) => s.id === header.shopId)?.name;
+
+    // ── After save ──────────────────────────────────────────────────────────
+    if (saved) {
+        return (
+            <div className="min-h-screen bg-gray-50">
+                <PageHeader title="Receive Stock" icon={<PackagePlus className="h-6 w-6" />} backUrl="/admin/stock" />
+                <div className="max-w-3xl mx-auto p-6">
+                    <div className="bg-white border rounded-md p-6 space-y-4">
+                        <h2 className="text-xl font-semibold">{saved.alreadySaved ? "Already saved" : "Saved"}: {saved.receiptNo}</h2>
+                        <p className="text-sm text-gray-600">
+                            {saved.calcPieces} piece(s) in {saved.lines.length} line(s), purchase amount {money(saved.calcAmount)}.
+                            The pieces are pending Sale Approval.
+                        </p>
+                        <div className="text-sm">
+                            Tags: {saved.lines.map((l) => l.tagNumber).join(", ")}
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                            <Button onClick={onPrintAll} disabled={printing}>
+                                {printing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Printer className="h-4 w-4 mr-2" />}
+                                Print all tags
+                            </Button>
+                            <Button variant="outline" onClick={() => navigate(`/admin/sale-item-availability?receipt=${saved.id}&receiptNo=${encodeURIComponent(saved.receiptNo)}`)}>
+                                Open in Sale Approval
+                            </Button>
+                            <Button variant="outline" onClick={() => navigate(`/admin/purchase-receipts/${saved.id}`)}>View receipt</Button>
+                            <Button variant="outline" onClick={startNew}>New receipt</Button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
+    const p = panel;
+    const pc = panelComputed;
+    const others = p.metal === "Others";
+    const ktOptions = p.metal === "Silver" ? silverPurities : goldPurities;
+    const rateBadge = (() => {
+        // X-5: the prefilled purchase rate is today's selling rate until the supplier's rate is typed.
+        const row = p.caratOrKT ? rateFor(rates, p.caratOrKT) : null;
+        return row && p.purchaseGoldRate !== "" && num(p.purchaseGoldRate) === num(row.rate)
+            ? <span className="text-[11px] text-amber-700">= today's selling rate</span> : null;
+    })();
+
+    return (
+        <div className="min-h-screen bg-gray-50">
+            <PageHeader
+                title="Receive Stock"
+                subtitle="Supplier purchase"
+                icon={<PackagePlus className="h-6 w-6" />}
+                backUrl="/admin/stock"
+                fullWidth
+                rightActions={
+                    <div className="flex gap-2">
+                        <Button variant="outline" onClick={() => navigate("/admin/purchase-receipts")}>Purchase Receipts</Button>
+                        {(lines.length > 0 || header.supplierInvoiceNo) && (
+                            <Button variant="outline" onClick={discardDraft}>Discard</Button>
+                        )}
+                    </div>
+                }
+            />
+
+            <div className="p-4 md:p-6 space-y-4">
+                {/* ── Header ── */}
+                <div className="bg-white border rounded-md p-4 space-y-3">
+                    <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+                        <Field label="Vendor *">
+                            <SearchableSelect
+                                value={header.vendorId ?? undefined}
+                                onChange={(v) => setH("vendorId", toId(v))}
+                                placeholder="Select vendor"
+                                options={vendors.map((v) => ({ value: v.id, label: v.name }))}
+                            />
+                        </Field>
+                        <Field
+                            label="Invoice no *"
+                            hint={invoiceCheck.data?.exists && (
+                                <p className="text-xs text-red-600">
+                                    Already received:{" "}
+                                    <button type="button" className="underline" onClick={() => navigate(`/admin/purchase-receipts/${invoiceCheck.data!.receiptId}`)}>
+                                        {invoiceCheck.data.receiptNo}
+                                    </button>
+                                </p>
+                            )}
+                        >
+                            <Input value={header.supplierInvoiceNo} maxLength={100} onChange={(e) => setH("supplierInvoiceNo", e.target.value)} />
+                        </Field>
+                        <Field label="Invoice date *">
+                            <DateInput value={header.supplierInvoiceDate} onValueChange={(v) => setH("supplierInvoiceDate", v)} />
+                        </Field>
+                        <Field label="Receiving shop *">
+                            <SearchableSelect
+                                value={header.shopId ?? undefined}
+                                onChange={(v) => setH("shopId", toId(v))}
+                                placeholder="Select shop"
+                                options={shops.map((s) => ({ value: s.id, label: s.name }))}
+                            />
+                        </Field>
+                        <Field label="Received">
+                            <div className="h-10 flex items-center text-sm text-gray-600">Today (set on save)</div>
+                        </Field>
+                    </div>
+                    <div className="grid grid-cols-2 md:grid-cols-8 gap-3">
+                        <Field label="Invoice pieces"><ReadOnly value={String(totals.pieces)} /></Field>
+                        <Field label="Gross (g)"><ReadOnly value={fmt3(totals.gross)} /></Field>
+                        <Field label="Net (g)"><ReadOnly value={fmt3(totals.net)} /></Field>
+                        <Field label="Dia ct"><ReadOnly value={fmt3(totals.carat)} /></Field>
+                        <Field label="Taxable amount"><ReadOnly value={money(totals.amount)} /></Field>
+                        <Field label="Tax (from invoice)">
+                            <Input value={header.invoiceTaxAmount} placeholder="0.00" onChange={(e) => setH("invoiceTaxAmount", decimalInput(e.target.value, 2))} />
+                        </Field>
+                        <Field label="Invoice total"><ReadOnly value={money(totals.total)} /></Field>
+                        <Field label="Remarks"><Input value={header.remarks} maxLength={500} onChange={(e) => setH("remarks", e.target.value)} /></Field>
+                    </div>
+                </div>
+
+                {/* ── Item entry ── */}
+                <div className="bg-white border rounded-md p-4 space-y-3" onKeyDown={onPanelKeyDown}>
+                    <div className="flex items-center justify-between">
+                        <h2 className="text-sm font-semibold text-gray-700">{editingUid ? "Edit item" : "Item entry"}</h2>
+                        {editingUid && <Button variant="ghost" size="sm" onClick={() => { setEditingUid(null); setPanel(emptyLine()); }}>Cancel edit</Button>}
+                    </div>
+                    <div className="inline-flex rounded-md border overflow-hidden" role="group" aria-label="Item type">
+                        <button type="button" onClick={() => setItemType(false)}
+                            className={`px-4 py-1.5 text-sm ${!p.isBulkItem ? "bg-yellow-400 font-semibold" : "bg-white text-gray-600"}`}>
+                            Individual piece
+                        </button>
+                        <button type="button" onClick={() => setItemType(true)}
+                            className={`px-4 py-1.5 text-sm border-l ${p.isBulkItem ? "bg-yellow-400 font-semibold" : "bg-white text-gray-600"}`}>
+                            Bulk item
+                        </button>
+                    </div>
+                    <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+                        <Field label="Category *">
+                            <SearchableSelect value={p.category} onChange={(v) => setP("category", v ? String(v) : "")} placeholder="Category" options={categoryOptions} />
+                        </Field>
+                        <Field label="Item *">
+                            <SearchableSelect value={p.itemName} onChange={(v) => setP("itemName", v ? String(v) : "")} placeholder="Item name"
+                                options={stockItems.filter(Boolean).map((i: string) => ({ value: i, label: i }))} allowCustomValue />
+                        </Field>
+                        <Field label="Metal *">
+                            <SimpleSelect value={p.metal} onChange={onMetalChange} options={metalTypes} placeholder="Metal" />
+                        </Field>
+                        {!others && p.metal !== "Platinum" && (
+                            <Field label="Purity *" hint={pc.purity != null && <span className="text-[11px] text-blue-700">{pc.purity}%</span>}>
+                                <SimpleSelect value={p.caratOrKT} onChange={onKtChange} options={ktOptions} placeholder="KT" />
+                            </Field>
+                        )}
+                        <Field label={p.isBulkItem ? "Batch gross (g) *" : "Gross (g) *"}>
+                            <WeightInput inputRef={grossRef} value={p.grossWeight} onChange={(v) => setP("grossWeight", v)} />
+                        </Field>
+                        {p.isBulkItem ? (
+                            <Field label="Quantity (pieces) *">
+                                <Input value={p.quantity} inputMode="numeric" onChange={(e) => setP("quantity", e.target.value.replace(/\D/g, ""))} />
+                            </Field>
+                        ) : (
+                            <Field label="HUID">
+                                <Input value={p.huid} maxLength={50} onChange={(e) => setP("huid", e.target.value.toUpperCase())} />
+                            </Field>
+                        )}
+                    </div>
+                    <div className="text-sm text-gray-700">
+                        {p.isBulkItem && <span className="text-gray-500">Batch totals: </span>}
+                        Net <b>{fmt3(pc.net)}</b> · Pure <b>{fmt3(pc.pure)}</b>
+                        {pc.diamondWeight > 0 && <> · Diamond wt <b>{fmt3(pc.diamondWeight)}</b> g</>}
+                        <span className="text-gray-400"> (auto)</span>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                        {!others && (
+                            <Button type="button" size="sm" variant={p.showDiamond || p.metal === "Diamond" ? "default" : "outline"} onClick={toggleDiamond}>◆ Diamond</Button>
+                        )}
+                        {!others && (
+                            <Button type="button" size="sm" variant={p.showStone ? "default" : "outline"} onClick={toggleStone}>● Stone</Button>
+                        )}
+                    </div>
+
+                    {(p.showDiamond || p.metal === "Diamond") && !others && (
+                        <div className="grid grid-cols-2 md:grid-cols-6 gap-3 bg-gray-50 p-3 rounded-md">
+                            <Field label={p.isBulkItem ? "Diamond carat (batch)" : "Diamond carat"}><WeightInput value={p.diamondCarat} onChange={(v) => setP("diamondCarat", v)} /></Field>
+                            <Field label="Diamond purity *"><SimpleSelect value={p.dPurityId} onChange={onDiamondPurityChange} options={diamondPurities} placeholder="Purity" /></Field>
+                            <Field label="Clarity"><SimpleSelect value={p.clarity} onChange={(v) => setP("clarity", v)} options={CLARITY} placeholder="Clarity" /></Field>
+                            <Field label="Colour"><SimpleSelect value={p.color} onChange={(v) => setP("color", v)} options={COLORS} placeholder="Colour" /></Field>
+                            <Field label="Cut"><SimpleSelect value={p.cut} onChange={(v) => setP("cut", v)} options={CUTS} placeholder="Cut" /></Field>
+                            <Field label="Shape"><SimpleSelect value={p.shape} onChange={(v) => setP("shape", v)} options={SHAPES} placeholder="Shape" /></Field>
+                        </div>
+                    )}
+
+                    {p.showStone && !others && (
+                        <div className="grid grid-cols-2 md:grid-cols-6 gap-3 bg-gray-50 p-3 rounded-md">
+                            <Field label="Stone">
+                                <SimpleSelect value={p.stoneName} onChange={(v) => setP("stoneName", v)} options={stoneTypes} placeholder="Stone" />
+                            </Field>
+                            <Field label={p.isBulkItem ? "Stone weight (batch, g)" : "Stone weight (g)"}><WeightInput value={p.stoneWeight} onChange={(v) => setP("stoneWeight", v)} /></Field>
+                            <Field label="Stone sale price"><Input value={p.stonePrice} onChange={(e) => setP("stonePrice", decimalInput(e.target.value, 2))} /></Field>
+                        </div>
+                    )}
+
+                    <Section title={`Purchase rates · line ${money(pc.amount.total)}`} open={openRates} onToggle={() => setOpenRates((o) => !o)}>
+                        <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+                            {!others && (
+                                <Field label={`Metal rate (₹/g)`} hint={rateBadge}>
+                                    <Input value={p.purchaseGoldRate} onChange={(e) => setP("purchaseGoldRate", decimalInput(e.target.value, 2))} />
+                                </Field>
+                            )}
+                            <Field label={p.isBulkItem ? "Making (Fixed = batch total)" : "Making"}>
+                                <Input value={p.purchaseMakingCharge} onChange={(e) => setP("purchaseMakingCharge", decimalInput(e.target.value, 2))} />
+                            </Field>
+                            <Field label="Making type">
+                                <SimpleSelect value={p.purchaseMakingChargeType} onChange={(v) => setP("purchaseMakingChargeType", v)} options={makingTypes} placeholder="% / Fixed" />
+                            </Field>
+                            {p.dPurityId && (
+                                <Field label={`Diamond rate (${rateFor(rates, p.dPurityId)?.unit || "no rate"})`}>
+                                    <Input value={p.purchaseDiamondRate} onChange={(e) => setP("purchaseDiamondRate", decimalInput(e.target.value, 2))} />
+                                </Field>
+                            )}
+                            {p.stoneName && (
+                                <Field label="Stone purchase price">
+                                    <Input value={p.purchaseStonePrice} onChange={(e) => setP("purchaseStonePrice", decimalInput(e.target.value, 2))} />
+                                </Field>
+                            )}
+                        </div>
+                        <p className="text-xs text-gray-600 mt-2">
+                            Metal {money(pc.amount.metal)} · Making {money(pc.amount.making)} · Diamond {money(pc.amount.diamond)} · Stone {money(pc.amount.stone)} ={" "}
+                            <b>{money(pc.amount.total)}</b>
+                            {pc.amount.total === 0 && " · no purchase cost entered"}
+                        </p>
+                    </Section>
+
+                    <Section title="Sale price" open={openSale || isMrp(p.pricingModel)} onToggle={() => setOpenSale((o) => !o)}>
+                        <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+                            <Field label="Pricing model">
+                                <SimpleSelect value={p.pricingModel} onChange={(v) => setP("pricingModel", v)} options={pricingModels} placeholder="Pricing model" />
+                            </Field>
+                            {isMrp(p.pricingModel) ? (
+                                <Field label="MRP (per piece) *"><Input value={p.salePrice} onChange={(e) => setP("salePrice", decimalInput(e.target.value, 2))} /></Field>
+                            ) : (
+                                <>
+                                    <Field label="Sale making"><Input value={p.saleMakingCharge} onChange={(e) => setP("saleMakingCharge", decimalInput(e.target.value, 2))} /></Field>
+                                    <Field label="Sale making type"><SimpleSelect value={p.saleMakingChargeType} onChange={(v) => setP("saleMakingChargeType", v)} options={makingTypes} placeholder="Type" /></Field>
+                                    <Field label="Discount on making"><Input value={p.saleDiscountOnMaking} onChange={(e) => setP("saleDiscountOnMaking", decimalInput(e.target.value, 2))} /></Field>
+                                    <Field label="Discount type"><SimpleSelect value={p.saleDiscountType} onChange={(v) => setP("saleDiscountType", v)} options={discountTypes} placeholder="Type" /></Field>
+                                </>
+                            )}
+                        </div>
+                        {!isMrp(p.pricingModel) && <p className="text-xs text-gray-500 mt-2">The tag price is calculated on save, exactly as the Calculate button does.</p>}
+                    </Section>
+
+                    <Section title="More" open={openMore} onToggle={() => setOpenMore((o) => !o)}>
+                        <div className="grid grid-cols-2 md:grid-cols-6 gap-3 items-end">
+                            <Field label="Brand">
+                                <SearchableSelect value={p.brand} onChange={(v) => setP("brand", v ? String(v) : "")} placeholder="Brand"
+                                    options={brands.filter(Boolean).map((b: string) => ({ value: b, label: b }))} allowCustomValue />
+                            </Field>
+                            <Field label="HSN"><Input value={p.hsnCode} onChange={(e) => setP("hsnCode", e.target.value)} /></Field>
+                            <Field label="Remarks"><Input value={p.remarks} onChange={(e) => setP("remarks", e.target.value)} /></Field>
+                            <div className="flex items-center gap-2 h-10">
+                                <Switch checked={p.showOnWebsite} onCheckedChange={(v) => setP("showOnWebsite", v)} />
+                                <span className="text-sm">Show on website</span>
+                            </div>
+
+                        </div>
+                    </Section>
+
+                    {pc.errors.length > 0 && (p.grossWeight || p.category) && (
+                        <p className="text-xs text-red-600">Needed: {pc.errors.join(" · ")}</p>
+                    )}
+                    <div className="flex flex-wrap gap-2 justify-end">
+                        <Button type="button" variant="outline" onClick={() => addLine(false)}>{editingUid ? "Update item" : "Add item"} ⏎</Button>
+                        <Button type="button" onClick={() => addLine(true)}>{editingUid ? "Update & copy" : "Add & copy for next"} Ctrl+⏎</Button>
+                    </div>
+                </div>
+
+                {/* ── Items ── */}
+                <div className="bg-white border rounded-md p-4 space-y-2">
+                    <div className="flex items-center justify-between">
+                        <h2 className="text-sm font-semibold text-gray-700">Items ({lines.length})</h2>
+                        {removed && (
+                            <Button variant="ghost" size="sm" onClick={undoRemove}><Undo2 className="h-4 w-4 mr-1" />Undo remove</Button>
+                        )}
+                    </div>
+                    {lines.length === 0 ? (
+                        <p className="text-sm text-gray-500">No items yet. Enter the first piece above.</p>
+                    ) : (
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-sm">
+                                <thead className="text-left text-xs text-gray-500 border-b">
+                                    <tr>
+                                        <th className="py-1 pr-2">#</th><th className="pr-2">Category</th><th className="pr-2">Item</th><th className="pr-2">Metal/KT</th>
+                                        <th className="pr-2 text-right">Qty</th><th className="pr-2 text-right">Gross</th><th className="pr-2 text-right">Net</th>
+                                        <th className="pr-2 text-right">Pure</th><th className="pr-2 text-right">Dia ct</th><th className="pr-2">HUID</th>
+                                        <th className="pr-2 text-right">Amount</th><th></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {lines.map((l, i) => {
+                                        const c = computed[i];
+                                        const srvErr = serverErrors.filter((e) => e.line === i + 1);
+                                        const bad = c.errors.length > 0 || srvErr.length > 0;
+                                        return (
+                                            <tr key={l.uid} className={`border-b ${bad ? "bg-red-50" : ""} ${editingUid === l.uid ? "bg-yellow-50" : ""}`}>
+                                                <td className="py-1 pr-2">{i + 1}</td>
+                                                <td className="pr-2">{categoryOptions.find((o) => o.value === l.category)?.label ?? l.category}</td>
+                                                <td className="pr-2">{l.itemName}</td>
+                                                <td className="pr-2">{l.metal} {l.metal === "Others" ? "" : l.caratOrKT}</td>
+                                                <td className="pr-2 text-right">{l.isBulkItem ? l.quantity : 1}</td>
+                                                <td className="pr-2 text-right">{fmt3(num(l.grossWeight))}</td>
+                                                <td className="pr-2 text-right">{fmt3(c.net)}</td>
+                                                <td className="pr-2 text-right">{fmt3(c.pure)}</td>
+                                                <td className="pr-2 text-right">{num(l.diamondCarat) > 0 ? fmt3(num(l.diamondCarat)) : "–"}</td>
+                                                <td className="pr-2">{l.huid || "–"}</td>
+                                                <td className="pr-2 text-right">{money(c.amount.total)}</td>
+                                                <td className="whitespace-nowrap text-right">
+                                                    <Button variant="ghost" size="icon" title="Edit" onClick={() => editLine(l)}><Pencil className="h-4 w-4" /></Button>
+                                                    <Button variant="ghost" size="icon" title="Copy for next" onClick={() => duplicateLine(l)}><Copy className="h-4 w-4" /></Button>
+                                                    <Button variant="ghost" size="icon" title="Remove" onClick={() => removeLine(i)}><Trash2 className="h-4 w-4" /></Button>
+                                                </td>
+                                                {bad && (
+                                                    <td className="text-xs text-red-600 pl-2">{[...c.errors, ...srvErr.map((e) => e.message)].join(" · ")}</td>
+                                                )}
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </div>
+
+                {/* ── Summary and reconciliation ── */}
+                <div className="bg-white border rounded-md p-4 space-y-2">
+                    <h2 className="text-sm font-semibold text-gray-700">Summary</h2>
+                    <p className="text-sm">
+                        Calculated: <b>{totals.pieces}</b> pcs · Gross <b>{fmt3(totals.gross)}</b> · Net <b>{fmt3(totals.net)}</b> · Pure <b>{fmt3(totals.pure)}</b> ·
+                        Dia <b>{fmt3(totals.carat)}</b> ct · Taxable <b>{money(totals.amount)}</b> · Tax <b>{money(totals.tax)}</b> · Invoice total <b>{money(totals.total)}</b>
+                    </p>
+                    {serverErrors.filter((e) => e.line === 0).map((e, i) => <p key={i} className="text-sm text-red-600">{e.message}</p>)}
+                    {headerErrors.length > 0 && lines.length > 0 && (
+                        <p className="text-xs text-red-600">Needed before saving: {headerErrors.join(" · ")}</p>
+                    )}
+                    {invalidLines > 0 && <p className="text-xs text-red-600">{invalidLines} line(s) need fixing.</p>}
+                    <div className="flex justify-end">
+                        <Button onClick={() => setReviewing(true)} disabled={!canSave}>Review &amp; save</Button>
+                    </div>
+                </div>
+            </div>
+
+            {/* ── Review ── */}
+            {reviewing && (
+                <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+                    <div className="bg-white rounded-md shadow-lg max-w-2xl w-full p-5 space-y-3 max-h-[90vh] overflow-y-auto">
+                        <h2 className="text-lg font-semibold">Review receipt</h2>
+                        <div className="text-sm space-y-1">
+                            <div>Vendor: <b>{vendorName}</b> · Invoice <b>{header.supplierInvoiceNo}</b> ({header.supplierInvoiceDate})</div>
+                            <div>Receiving shop: <b>{shopName}</b></div>
+                            <div>{lines.length} line(s), {totals.pieces} piece(s) · Gross {fmt3(totals.gross)} · Net {fmt3(totals.net)} · Pure {fmt3(totals.pure)} · Dia {fmt3(totals.carat)} ct</div>
+                            <div>Taxable amount: <b>{money(totals.amount)}</b> · Tax (entered): <b>{money(totals.tax)}</b> · Invoice total: <b>{money(totals.total)}</b></div>
+                        </div>
+                        <p className="text-xs text-gray-500">Weights, tag numbers, purchase amounts and tag prices are recalculated by the server.</p>
+                        <div className="flex justify-end gap-2">
+                            <Button variant="outline" onClick={() => setReviewing(false)} disabled={createMutation.isPending}>Back</Button>
+                            <Button onClick={save} disabled={createMutation.isPending}>
+                                {createMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Save className="h-4 w-4 mr-2" />}
+                                Save receipt
+                            </Button>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+};
+
+export default ReceiveStock;

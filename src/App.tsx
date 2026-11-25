@@ -66,6 +66,9 @@ import { StockTransferApproval } from './pages/StockTransferAvailbility';
 import { StockTransferReceivePage } from './pages/StockTransferReceive';
 import CompleteAdvanceOrderPage from './components/forms/Sale/AdvacePaymentForm';
 import  StockAvailable  from './pages/StockAvaliable';
+import { ReceiveStock } from './pages/stock/ReceiveStock';
+import { PurchaseReceipts } from './pages/stock/PurchaseReceipts';
+import { PurchaseReceiptDetail } from './pages/stock/PurchaseReceiptDetail';
 import { ShopCurrentRatePage } from './pages/ShopCurrentRate';
 import {ItemRepair} from './pages/ItemRepair';
 import { EmailTemplates } from './pages/EmailTemplates';
@@ -121,6 +124,9 @@ const AppRoutes = () => {
         <Route path="coupons" element={<Coupons />} />
         <Route path="stock" element={<Stock />} />
         <Route path="stock/new" element={<StockEntryFormPage />} />
+        <Route path="stock/receive" element={<ReceiveStock />} />
+        <Route path="purchase-receipts" element={<PurchaseReceipts />} />
+        <Route path="purchase-receipts/:id" element={<PurchaseReceiptDetail />} />
         <Route path='batch/add' element={<BatchForm/>}/>
         <Route path="stock/edit/:id" element={<StockEntryFormPage />} />
         <Route path="stock-available" element={<StockAvailable />} />

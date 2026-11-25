@@ -31,6 +31,7 @@ import {
   Coins,
   BarChart3,
   Mail,
+  PackagePlus,
 } from 'lucide-react';
 
 interface SubMenuItem {
@@ -81,6 +82,9 @@ const menuItems: MenuItem[] = [
     icon: Boxes,
     children: [
       { name: 'Stock', path: '/admin/stock', module: 'Stock', icon: Boxes },
+      // Supplier purchase receipt (Receive Stock) uses the existing Stock module permission.
+      { name: 'Receive Stock', path: '/admin/stock/receive', module: 'Stock', icon: PackagePlus },
+      { name: 'Purchase Receipts', path: '/admin/purchase-receipts', module: 'Stock', icon: FileText },
       { name: 'Sale Approval', path: '/admin/sale-item-availability', module: 'Sale Item Availability', icon: CheckCircle2 },
       { name: 'Stock Available', path: '/admin/stock-available', module: 'Stock Available', icon: CheckCircle2 },
       // { name: 'Stock Movement', path: '/admin/stock-movement', module: 'Stock Movement', icon: ArrowLeftRight },
