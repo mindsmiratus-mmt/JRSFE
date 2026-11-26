@@ -176,7 +176,9 @@ export default function SaleItemAvailabilityPage({
             >
               <option value="Available">Available</option>
               <option value="Sold">Sold</option>
-              <option value="Reserved">Reserved</option>
+              <option value="TransferReserved">Reserved for Transfer</option>
+              <option value="InTransit">In Transit</option>
+              <option value="Reserved">In Transit (legacy)</option>
               <option value="Pending">Pending</option>
             </select>
           </div>
@@ -298,10 +300,13 @@ export default function SaleItemAvailabilityPage({
                         'rounded-full px-2.5 py-1 text-xs font-medium',
                         item.status === 'Available' ? 'bg-emerald-100 text-emerald-700'
                         : item.status === 'Sold' ? 'bg-red-100 text-red-700'
-                        : item.status === 'Reserved' ? 'bg-amber-100 text-amber-700'
+                        : item.status === 'Reserved' || item.status === 'TransferReserved' || item.status === 'InTransit' ? 'bg-amber-100 text-amber-700'
                         : 'bg-gray-100 text-gray-700'
                       )}>
-                        {item.status || 'Available'}
+                        {item.status === 'TransferReserved' ? 'Reserved for Transfer'
+                          : item.status === 'InTransit' ? 'In Transit'
+                          : item.status === 'Reserved' ? 'In Transit (legacy)'
+                          : item.status || 'Available'}
                       </span>
                     </td>
                   </tr>

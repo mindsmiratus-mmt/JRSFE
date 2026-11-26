@@ -214,7 +214,9 @@ export const AvailableStockReport = () => {
               <option value="Available">Available</option>
               <option value="PendingApproval">Pending Approval</option>
               <option value="Sold">Sold</option>
-              <option value="Reserved">Reserved</option>
+              <option value="TransferReserved">Reserved for Transfer</option>
+              <option value="InTransit">In Transit</option>
+              <option value="Reserved">In Transit (legacy)</option>
               <option value="Pending">Pending</option>
             </select>
           </div>
@@ -282,12 +284,19 @@ export const AvailableStockReport = () => {
                   Available: "bg-emerald-100 text-emerald-800 border-emerald-200",
                   Sold: "bg-red-100 text-red-800 border-red-200",
                   Reserved: "bg-amber-100 text-amber-800 border-amber-200",
+                  TransferReserved: "bg-amber-100 text-amber-800 border-amber-200",
+                  InTransit: "bg-amber-100 text-amber-800 border-amber-200",
                   Pending: "bg-orange-100 text-orange-800 border-orange-200",
                   PendingApproval: "bg-purple-100 text-purple-800 border-purple-200",
                 };
+                const labels: Record<string, string> = {
+                  TransferReserved: "Reserved for Transfer",
+                  InTransit: "In Transit",
+                  Reserved: "In Transit (legacy)",
+                };
                 return (
                   <span className={`px-2 py-0.5 rounded text-xs font-semibold border ${map[s] || "bg-slate-100 text-slate-700 border-slate-200"}`}>
-                    {s}
+                    {labels[s] ?? s}
                   </span>
                 );
               },
