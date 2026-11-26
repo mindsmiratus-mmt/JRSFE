@@ -64,6 +64,38 @@ function usePersistedState<T>(key: string, defaultValue: T): [T, (value: T | ((v
   return [state, setState];
 }
 
+/**
+ * What a StockEntries row is, from its own fields only (no invented references). One physical item (ItemId) can have
+ * several rows: its stock-in row plus history copies written by sales, website dispatch (ChallanOut), returns,
+ * transfers or re-imports. Every row is listed; this only labels it.
+ * `isEarliest`: the oldest of this item's rows in the loaded list; `complete`: the list is not narrowed by a
+ * server-side filter, so "oldest loaded" really is the oldest row on record.
+ */
+/** The StockEntries fields the record label, shop and row count read. */
+interface StockRecordFields {
+  id: string | number;
+  itemId: number;
+  shopId?: number | null;
+  stockEntryType?: string | null;
+  modeOfStock?: string | null;
+  createDate: string | Date;
+}
+
+function describeStockRecord(r: StockRecordFields, isEarliest: boolean, complete: boolean): { label: string; className: string } {
+  const type = String(r.stockEntryType ?? "").toUpperCase();
+  const mode = String(r.modeOfStock ?? "").toUpperCase();
+  if (type === "STOCKOUT") {
+    if (mode === "CHALLANOUT") return { label: "History · Challan Out (dispatch)", className: "bg-red-50 text-red-700 border-red-200" };
+    return { label: "History · Stock out", className: "bg-red-50 text-red-700 border-red-200" };
+  }
+  if (mode === "TRANSFERIN") return { label: "Stock in · received by transfer", className: "bg-blue-50 text-blue-700 border-blue-200" };
+  if (mode === "TRANSFEROUT") return { label: "Stock · transferred out", className: "bg-blue-50 text-blue-700 border-blue-200" };
+  if (type === "STOCKIN" && isEarliest && complete) return { label: "Original stock-in", className: "bg-emerald-50 text-emerald-700 border-emerald-200" };
+  if (type === "STOCKIN" && !isEarliest) return { label: "History · later stock-in (copy)", className: "bg-amber-50 text-amber-800 border-amber-200" };
+  if (type === "STOCKIN") return { label: "Stock in", className: "bg-emerald-50 text-emerald-700 border-emerald-200" };
+  return { label: r.stockEntryType || "Unknown type", className: "bg-gray-50 text-gray-700 border-gray-200" };
+}
+
 export const Stock = () => {
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -123,12 +155,46 @@ export const Stock = () => {
 
   const allShops = allShopsResponse?.data || [];
 
-  const { data: stockEntries = [], isLoading } = useStockEntries({
+  const {
+    data: stockEntries = [],
+    isLoading,
+    isError: stockEntriesFailed,
+    error: stockEntriesError,
+    refetch: refetchStockEntries,
+  } = useStockEntries({
     shopId: filterShopId,
     metal: filterMetal || undefined,
     fromDate: fromDate || undefined,
     toDate: toDate || undefined,
   });
+  // A failed request must never look like "no stock entries".
+  const loadErrorText = useMemo(() => {
+    if (!stockEntriesFailed) return "";
+    const res = (stockEntriesError as { response?: { status?: number; data?: unknown } } | null)?.response;
+    const body = typeof res?.data === "string" ? res.data : "";
+    return `The server returned ${res?.status ?? "no response"}${body ? `: ${body}` : ""}.`;
+  }, [stockEntriesFailed, stockEntriesError]);
+
+  // Every row is listed. These only describe them: shop name, how many rows the same ItemId has, and which is oldest.
+  const shopNameById = useMemo(() => {
+    const map = new Map<number, string>();
+    ((allShopsResponse?.data ?? []) as { id: number; name: string }[]).forEach((s) => map.set(Number(s.id), s.name));
+    return map;
+  }, [allShopsResponse]);
+  const itemRowStats = useMemo(() => {
+    const map = new Map<number, { count: number; earliestId: string | number; earliestTime: number }>();
+    for (const e of stockEntries as unknown as StockRecordFields[]) {
+      const t = new Date(e.createDate).getTime();
+      const s = map.get(e.itemId);
+      if (!s) map.set(e.itemId, { count: 1, earliestId: e.id, earliestTime: t });
+      else {
+        s.count += 1;
+        if (t < s.earliestTime) { s.earliestTime = t; s.earliestId = e.id; }
+      }
+    }
+    return map;
+  }, [stockEntries]);
+  const listIsComplete = filterShopId === undefined && !filterMetal && !fromDate && !toDate;
 
   const deleteMutation = useDeleteStockEntry();
   const templateMutation = useStockEntryTemplate();
@@ -654,9 +720,24 @@ export const Stock = () => {
       {/* Content Views */}
       {isLoading ? (
           <div className="flex justify-center py-8"><p className="text-gray-500">Loading stock entries...</p></div>
+      ) : stockEntriesFailed ? (
+          <div className="bg-red-50 rounded-lg p-6 border border-red-200 text-sm text-red-800">
+              <p className="font-semibold">Stock entries could not be loaded. This is an error, not an empty stock list.</p>
+              <p className="mt-1 break-words">{loadErrorText}</p>
+              <Button variant="outline" size="sm" className="mt-3" onClick={() => void refetchStockEntries()}>
+                Try again
+              </Button>
+          </div>
       ) : filteredAndSortedData.length === 0 ? (
           <div className="bg-white rounded-lg p-8 text-center border border-gray-200">
               <p className="text-gray-500">No stock entries found.</p>
+              {hasActiveFilters && (
+                <p className="mt-2 text-sm text-amber-700">
+                  Filters are active (they are remembered between visits). {stockEntries.length} record
+                  {stockEntries.length === 1 ? "" : "s"} loaded before the text filters.{" "}
+                  <button type="button" className="underline font-medium" onClick={handleClearFilters}>Clear filters</button>
+                </p>
+              )}
           </div>
       ) : viewMode === "table" ? (
           /* --- TABLE VIEW --- */
@@ -711,6 +792,31 @@ export const Stock = () => {
                   label: "Tag Number",
                   render: (r: any) => (
                     <span className="font-semibold">{r.tagNumber || "—"}</span>
+                  ),
+                },
+                {
+                  key: "record",
+                  label: "Record",
+                  render: (r: StockRecordFields) => {
+                    const stats = itemRowStats.get(r.itemId);
+                    const kind = describeStockRecord(r, stats?.earliestId === r.id, listIsComplete);
+                    return (
+                      <div className="flex flex-col items-start gap-1 whitespace-nowrap">
+                        <span className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold ${kind.className}`}>{kind.label}</span>
+                        {stats && stats.count > 1 && (
+                          <span className="text-[11px] text-muted-foreground">
+                            {stats.count} rows for this item{listIsComplete ? "" : " (in this filter)"}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  },
+                },
+                {
+                  key: "shop",
+                  label: "Shop",
+                  render: (r: StockRecordFields) => (
+                    <span className="whitespace-nowrap">{shopNameById.get(Number(r.shopId)) ?? (r.shopId ? `Shop ${r.shopId}` : "—")}</span>
                   ),
                 },
                 {
@@ -1082,6 +1188,17 @@ export const Stock = () => {
                                               {r.stockEntryType}
                                           </span>
                                       </div>
+                                      {(() => {
+                                          const stats = itemRowStats.get(r.itemId);
+                                          const kind = describeStockRecord(r, stats?.earliestId === r.id, listIsComplete);
+                                          return (
+                                              <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px]">
+                                                  <span className={`px-1.5 py-0.5 rounded border font-semibold ${kind.className}`}>{kind.label}</span>
+                                                  <span className="text-gray-500">{shopNameById.get(Number(r.shopId)) ?? (r.shopId ? `Shop ${r.shopId}` : "—")}</span>
+                                                  {stats && stats.count > 1 && <span className="text-gray-500">· {stats.count} rows</span>}
+                                              </div>
+                                          );
+                                      })()}
                                   </div>
                               </div>
 
