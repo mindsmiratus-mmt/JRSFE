@@ -140,6 +140,15 @@ const statusLabel = (status?: string, invoiceId?: number) =>
     ? "Shipped · Delivery Pending"
     : status;
 
+// Website order under the dispatch rule (server marker in the order's cart snapshot): stock is not deducted when the
+// customer orders, only when staff confirm dispatch & generate the invoice.
+const stockNote = (order: AdvanceOrderRow): { text: string; className: string } | null => {
+  if (!order.cartData?.stockDeferredToDispatch) return null;
+  if (order.invoiceId) return { text: "Stock deducted at dispatch", className: "text-green-700" };
+  if (order.status === "Cancelled") return null;
+  return { text: "Stock not yet deducted", className: "text-amber-700" };
+};
+
 const shouldShowAdvanceReceipt = (order: AdvanceOrderRow) =>
   isPendingAdvanceOrder(order);
 
@@ -647,13 +656,18 @@ export const AdvanceOrder = () => {
               key: "status",
               label: "Status",
               render: (r: AdvanceOrderRow) => (
-                <span
-                  className={`px-3 py-1 rounded-full text-xs font-semibold tracking-wide ${statusClass(
-                    r.status
-                  )}`}
-                >
-                  {statusLabel(r.status, r.invoiceId)}
-                </span>
+                <div className="flex flex-col items-start gap-1">
+                  <span
+                    className={`px-3 py-1 rounded-full text-xs font-semibold tracking-wide ${statusClass(
+                      r.status
+                    )}`}
+                  >
+                    {statusLabel(r.status, r.invoiceId)}
+                  </span>
+                  {stockNote(r) && (
+                    <span className={cn("text-[11px] font-medium", stockNote(r)!.className)}>{stockNote(r)!.text}</span>
+                  )}
+                </div>
               ),
             },
           ]}
@@ -737,9 +751,14 @@ export const AdvanceOrder = () => {
                         </div>
                       </div>
 
-                      <Badge className={cn("text-[10px] px-1.5 py-0", statusClass(order.status))}>
-                        {statusLabel(order.status, order.invoiceId)}
-                      </Badge>
+                      <div className="flex flex-col items-end gap-1">
+                        <Badge className={cn("text-[10px] px-1.5 py-0", statusClass(order.status))}>
+                          {statusLabel(order.status, order.invoiceId)}
+                        </Badge>
+                        {stockNote(order) && (
+                          <span className={cn("text-[10px] font-medium", stockNote(order)!.className)}>{stockNote(order)!.text}</span>
+                        )}
+                      </div>
                     </div>
 
                     <div className="flex items-center gap-2 mt-4">

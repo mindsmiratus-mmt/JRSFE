@@ -25,6 +25,7 @@ import {
   Gem,
   Pencil,
   FileText,
+  Truck,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -40,6 +41,8 @@ import {
   useCompleteAdvance,
   useEditAdvanceOrder,
   useGenerateAdvanceInvoice,
+  useDispatchCheck,
+  type DispatchLineStatus,
 } from "@/hooks/useOrder";
 import { useAllLookUp } from "@/hooks/useLookup";
 import { useWalletByCustomerId } from "@/hooks/useWallet";
@@ -202,6 +205,9 @@ interface CartItem {
 interface CartResponse {
   id?: string;
   status?: number;
+  /** Website order under the dispatch rule: stock was not deducted at order placement; dispatch claims it. */
+  stockDeferredToDispatch?: boolean;
+  StockDeferredToDispatch?: boolean;
   shopId?: number;
   userId?: number;
   customerId?: number;
@@ -405,6 +411,36 @@ export default function CompleteAdvanceOrderPage() {
   const hasExcessAdvance = isReviewMode && amountDifference < -0.01;
   // The amount the payment form collects: in review, the final amount above the advance; otherwise the order balance.
   const payableBalance = isReviewMode ? Math.max(0, amountDifference) : balanceAmount;
+
+  // Website order (dispatch rule): nothing was deducted when the customer ordered. Generating the invoice here is the
+  // physical dispatch: the server claims every piece and records the Challan Out, or refuses the whole dispatch.
+  const isDeferredDispatch = !!(cart?.stockDeferredToDispatch ?? cart?.StockDeferredToDispatch);
+  const awaitingDispatch = isDeferredDispatch && !isInvoiced;
+  const { data: dispatchCheck, isFetching: dispatchCheckLoading, refetch: refetchDispatchCheck } =
+    useDispatchCheck(Number.isFinite(orderId) ? orderId : null, awaitingDispatch);
+  const dispatchLineByItemId = useMemo(() => {
+    const map = new Map<number, DispatchLineStatus>();
+    for (const line of dispatchCheck?.lines ?? []) map.set(Number(line.itemId), line);
+    return map;
+  }, [dispatchCheck]);
+  // Stock-wise only; the server re-checks everything inside the dispatch transaction.
+  const dispatchBlocked = awaitingDispatch && (!dispatchCheck || !dispatchCheck.canDispatch);
+  const challanNumber = dispatchCheck?.challanNumber || (order?.orderNo ? `CO-${order.orderNo}` : "");
+
+  /** The server's refusal text, and the blocking pieces when it is a dispatch refusal. */
+  const showActionError = (err: unknown, fallback: string) => {
+    const data = (err as { response?: { data?: { error?: string; message?: string; unavailableItems?: DispatchLineStatus[] } } })
+      ?.response?.data;
+    const blocked = data?.unavailableItems ?? [];
+    toast.error(
+      blocked.length > 0
+        ? `Dispatch refused, nothing was saved. Not available: ${blocked
+            .map((l) => `${l.itemName} (tag ${l.tagNumber}${l.shopName ? `, ${l.shopName}` : ""}): ${l.reason}`)
+            .join("; ")}`
+        : data?.error || data?.message || fallback
+    );
+    if (awaitingDispatch) void refetchDispatchCheck();
+  };
 
   const { data: walletData } = useWalletByCustomerId(customer?.id || null) as {
     data?: WalletResponse;
@@ -674,6 +710,11 @@ const caratToGram = (carat: number) => carat * 0.2;
       return;
     }
 
+    if (dispatchBlocked) {
+      toast.error("Some pieces are not available for dispatch. Resolve the items marked below first.");
+      return;
+    }
+
     const formattedPayments = buildFormattedPayments(paymentsList);
 
     if (!formattedPayments) {
@@ -718,20 +759,18 @@ const caratToGram = (carat: number) => carat * 0.2;
     setIsPaymentConfirmOpen(false);
 
     // Review & Finalize: the balance payment and the final invoice are one request; the order stays Confirmed.
+    if (completeAdvanceMutation.isPending || generateInvoiceMutation.isPending) return;
+    const dispatchedNote = awaitingDispatch ? ` Stock deducted; Challan Out ${challanNumber} recorded.` : "";
+
     if (isReviewMode) {
       generateInvoiceMutation.mutate(
         { id: orderId, payload: pendingPaymentPayload },
         {
           onSuccess: () => {
-            toast.success("Balance collected and invoice generated. The order is ready for courier dispatch.");
+            toast.success(`Balance collected and invoice generated.${dispatchedNote} The order is ready for courier dispatch.`);
             setIsInvoicePromptOpen(true);
           },
-          onError: (err: unknown) => {
-            toast.error(
-              (err as { response?: { data?: { error?: string } } })?.response?.data?.error ||
-                "Failed to collect the balance; nothing was saved."
-            );
-          },
+          onError: (err: unknown) => showActionError(err, "Failed to collect the balance; nothing was saved."),
         }
       );
       return;
@@ -741,36 +780,34 @@ const caratToGram = (carat: number) => carat * 0.2;
       { id: orderId, payload: pendingPaymentPayload },
       {
         onSuccess: () => {
-          toast.success("Advance order completed successfully!");
+          toast.success(`Advance order completed successfully!${dispatchedNote}`);
           setIsInvoicePromptOpen(true);
         },
-        onError: (err: any) => {
-          toast.error(
-            err?.response?.data?.message || "Failed to complete advance order."
-          );
-        },
+        onError: (err: unknown) => showActionError(err, "Failed to complete advance order."),
       }
     );
   };
 
   const handleGenerateInvoice = () => {
     if (!orderId) return;
+    // One request at a time: a second click while the first is running is ignored (the server also refuses a repeat).
+    if (generateInvoiceMutation.isPending) return;
+    if (dispatchBlocked) {
+      toast.error("Some pieces are not available for dispatch. Resolve the items marked below first.");
+      return;
+    }
 
     generateInvoiceMutation.mutate({ id: orderId }, {
       onSuccess: () => {
+        const dispatchedNote = awaitingDispatch ? ` Stock deducted; Challan Out ${challanNumber} recorded.` : "";
         toast.success(
           hasExcessAdvance
-            ? `Invoice generated; ₹${Math.abs(amountDifference).toFixed(2)} credited to the customer's Return Balance. The order is ready for courier dispatch.`
-            : "Invoice generated. The order is ready for courier dispatch."
+            ? `Invoice generated; ₹${Math.abs(amountDifference).toFixed(2)} credited to the customer's Return Balance.${dispatchedNote} The order is ready for courier dispatch.`
+            : `Invoice generated.${dispatchedNote} The order is ready for courier dispatch.`
         );
         setIsInvoicePromptOpen(true);
       },
-      onError: (err: unknown) => {
-        toast.error(
-          (err as { response?: { data?: { error?: string } } })?.response?.data?.error ||
-            "Failed to generate the invoice."
-        );
-      },
+      onError: (err: unknown) => showActionError(err, "Failed to generate the invoice."),
     });
   };
 
@@ -1156,6 +1193,29 @@ const caratToGram = (carat: number) => carat * 0.2;
           )}
         </div>
 
+        {isDeferredDispatch && (
+          <div
+            className={cn(
+              "mb-4 flex items-start gap-2 rounded-lg border p-3 text-sm",
+              awaitingDispatch ? "border-amber-300 bg-amber-50 text-amber-900" : "border-green-200 bg-green-50 text-green-800"
+            )}
+          >
+            <Truck className="mt-0.5 h-4 w-4 shrink-0" />
+            {awaitingDispatch ? (
+              <p>
+                <span className="font-semibold">Website order awaiting physical dispatch.</span> Stock was not deducted when
+                the customer ordered. It is deducted when you confirm dispatch below, from the shop that holds each piece;
+                every piece must be Available. If one is not, nothing is saved.
+              </p>
+            ) : (
+              <p>
+                <span className="font-semibold">Dispatched.</span> Stock deducted and Challan Out {challanNumber} recorded
+                with the invoice.
+              </p>
+            )}
+          </div>
+        )}
+
         {cartItems.length > 0 && (
           <div className="overflow-hidden rounded-xl border border-amber-200 bg-white shadow-sm">
             <div className="flex items-center justify-between gap-3 border-b border-amber-100 bg-amber-50 px-4 py-3">
@@ -1231,7 +1291,36 @@ const caratToGram = (carat: number) => carat * 0.2;
                               ID: {itemId}
                             </span>
                           )}
+
+                          {awaitingDispatch && (() => {
+                            const line = dispatchLineByItemId.get(Number(itemId));
+                            if (!line)
+                              return (
+                                <span className="inline-flex items-center rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 text-[11px] font-medium text-gray-500">
+                                  {dispatchCheckLoading ? "Checking stock…" : "Stock not checked"}
+                                </span>
+                              );
+                            return (
+                              <span
+                                className={cn(
+                                  "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold",
+                                  line.canDispatch
+                                    ? "border-green-200 bg-green-50 text-green-700"
+                                    : "border-red-200 bg-red-50 text-red-700"
+                                )}
+                              >
+                                {line.canDispatch ? "Ready to dispatch" : "Not available"}
+                                {line.shopName ? ` · ${line.shopName}` : ""}
+                              </span>
+                            );
+                          })()}
                         </div>
+
+                        {awaitingDispatch && dispatchLineByItemId.get(Number(itemId))?.reason && (
+                          <p className="mt-1 text-xs font-medium text-red-700">
+                            {dispatchLineByItemId.get(Number(itemId))?.reason}
+                          </p>
+                        )}
 
                         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
                           <div className="rounded-lg border border-gray-100 bg-gray-50 p-3">
@@ -1325,8 +1414,8 @@ const caratToGram = (carat: number) => carat * 0.2;
         {isReviewMode && (
           <div className="mt-6 space-y-4 border-t border-gray-100 pt-6">
             <h4 className="flex items-center gap-2 text-lg font-bold text-gray-800">
-              <FileText className="h-5 w-5 text-indigo-600" />
-              Generate Final Invoice
+              {awaitingDispatch ? <Truck className="h-5 w-5 text-indigo-600" /> : <FileText className="h-5 w-5 text-indigo-600" />}
+              {awaitingDispatch ? "Confirm Dispatch & Final Invoice" : "Generate Final Invoice"}
             </h4>
 
             <p className="text-sm text-gray-600">
@@ -1355,14 +1444,16 @@ const caratToGram = (carat: number) => carat * 0.2;
                 <Button
                   className="h-12 w-full bg-indigo-600 text-base text-white shadow-md transition-all hover:bg-indigo-700 sm:w-1/2"
                   onClick={handleGenerateInvoice}
-                  disabled={generateInvoiceMutation.isPending}
+                  disabled={generateInvoiceMutation.isPending || dispatchBlocked}
                 >
                   {generateInvoiceMutation.isPending ? (
                     <Loader2 className="mr-2 h-5 w-5 animate-spin" />
+                  ) : awaitingDispatch ? (
+                    <Truck className="mr-2 h-5 w-5" />
                   ) : (
                     <FileText className="mr-2 h-5 w-5" />
                   )}
-                  Generate Invoice
+                  {awaitingDispatch ? "Confirm Dispatch & Generate Invoice" : "Generate Invoice"}
                 </Button>
 
                 <Button
@@ -1746,12 +1837,18 @@ const caratToGram = (carat: number) => carat * 0.2;
             <Button
               className="h-12 w-full bg-indigo-600 text-base text-white shadow-md transition-all hover:bg-indigo-700 sm:w-1/2"
               onClick={handleFinalizePaymentClick}
-              disabled={completeAdvanceMutation.isPending || generateInvoiceMutation.isPending}
+              disabled={completeAdvanceMutation.isPending || generateInvoiceMutation.isPending || dispatchBlocked}
             >
               {completeAdvanceMutation.isPending || generateInvoiceMutation.isPending ? (
                 <Loader2 className="mr-2 h-5 w-5 animate-spin" />
               ) : null}
-              {isReviewMode ? "Collect Balance & Generate Invoice" : "Confirm Payment"}
+              {isReviewMode
+                ? awaitingDispatch
+                  ? "Collect Balance, Confirm Dispatch & Generate Invoice"
+                  : "Collect Balance & Generate Invoice"
+                : awaitingDispatch
+                  ? "Confirm Payment & Dispatch"
+                  : "Confirm Payment"}
             </Button>
 
             <Button
@@ -1780,6 +1877,7 @@ const caratToGram = (carat: number) => carat * 0.2;
               {isReviewMode
                 ? "This records the balance payment and generates the final invoice. The order stays confirmed for courier dispatch."
                 : "Are you sure you want to complete this advance order? This will settle the remaining balance and finalize the transaction."}
+              {awaitingDispatch && " Confirming also dispatches the order: the stock of every piece is deducted now."}
             </p>
 
             <div className="flex flex-col gap-2 rounded-lg border border-green-100 bg-green-50 p-4">

@@ -229,6 +229,50 @@ export const useGenerateAdvanceInvoice = () => {
   });
 };
 
+/** One line of GET Order/{id}/dispatch-check: where the piece is now and whether its stock can be claimed. */
+export interface DispatchLineStatus {
+  itemId: number;
+  tagNumber: string;
+  itemName: string;
+  quantity: number;
+  isBulkItem: boolean;
+  shopId?: number | null;
+  shopName?: string | null;
+  /** Availability status; null = no sale-ready stock row (Sale Approval pending, or made to order). */
+  status?: string | null;
+  availableQuantity: number;
+  canDispatch: boolean;
+  reason?: string | null;
+}
+
+export interface DispatchCheck {
+  orderId: number;
+  orderNo: string;
+  status: string;
+  /** Website order: stock was not deducted at order placement and is claimed at dispatch. */
+  stockDeferredToDispatch: boolean;
+  dispatched: boolean;
+  invoiceId?: number | null;
+  challanNumber: string;
+  canDispatch: boolean;
+  lines: DispatchLineStatus[];
+}
+
+/** Website (Shop 7) order awaiting dispatch: the live stock state of each line. Read-only; nothing is claimed. */
+export const useDispatchCheck = (id: number | null, enabled: boolean) => {
+  return useQuery({
+    queryKey: ["dispatchCheck", id],
+    queryFn: async () => {
+      const { data } = await api.get<DispatchCheck>(`${API_BASE}/${id}/dispatch-check`);
+      return data;
+    },
+    enabled: !!id && enabled,
+    // Stock can change at the counter while the order is open; re-check whenever staff return to the page.
+    refetchOnWindowFocus: true,
+    staleTime: 0,
+  });
+};
+
 export const useEditAdvanceOrder = () => {
   const queryClient = useQueryClient();
 
