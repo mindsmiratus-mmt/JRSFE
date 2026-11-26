@@ -259,7 +259,7 @@ export interface CalculateSalePriceResponse {
 // ========================
 
 // 1. Get All Stock Entries
-export const useStockEntries = (filters?: StockEntriesFilter) => {
+export const useStockEntries = (filters?: StockEntriesFilter, enabled = true) => {
     return useQuery<StockEntry[]>({
         queryKey: ['stockEntries', filters],
         queryFn: async () => {
@@ -268,6 +268,91 @@ export const useStockEntries = (filters?: StockEntriesFilter) => {
             });
             return data;
         },
+        enabled,
+    });
+};
+
+// 1a. One row per physical item (bulk: one row per batch). Read-only.
+/** One per line: the stored availability status, or PendingSaleApproval / NotInStore (no availability yet). */
+export type StockState =
+    | 'Available' | 'TransferReserved' | 'InTransit' | 'Reserved' | 'Sold' | 'PendingSaleApproval' | 'NotInStore' | string;
+
+export interface StockItemView {
+    entry: StockEntry;
+    /** Item (single piece), Batch, or TransferPart (bulk part split off by a partial transfer). */
+    rowKind: 'Item' | 'Batch' | 'TransferPart' | string;
+    stockState: StockState;
+    /** Every stored row of this ItemId: the current row, batches and history copies. */
+    rowCount: number;
+    needsReview: boolean;
+    reviewReason?: string | null;
+    /** Available, TransferReserved, InTransit, Reserved (legacy in transit), Sold; null = not approved for sale. */
+    availabilityStatus?: string | null;
+    availableQuantity?: number | null;
+}
+
+export const useStockItems = (filters?: StockEntriesFilter, enabled = true) => {
+    return useQuery<StockItemView[]>({
+        // Under 'stockEntries' so every stock mutation that refreshes the list refreshes this view too.
+        queryKey: ['stockEntries', 'onePerItem', filters],
+        queryFn: async () => {
+            const { data } = await api.get<StockItemView[]>('/StockEntry/one-per-item', { params: filters });
+            return data;
+        },
+        enabled,
+    });
+};
+
+// 1b. Item history, derived from purchase, transfer, invoice and return documents. Read-only.
+export interface StockHistoryEntry {
+    type: 'StockAdded' | 'TransferredOut' | 'TransferredIn' | 'Sold' | 'Returned' | 'StockAdjusted' | 'Cancelled';
+    title: string;
+    occurredAt: string;
+    shopName?: string | null;
+    documentNo?: string | null;
+    details?: string | null;
+}
+
+export interface StockHistoryRow {
+    id: string;
+    createDate: string;
+    stockEntryType?: string | null;
+    modeOfStock?: string | null;
+    shopId: number;
+    shopName?: string | null;
+    quantity: number;
+    grossWeight: number;
+    remarks?: string | null;
+    role: string;
+}
+
+export interface StockItemHistory {
+    itemId: number;
+    tagNumber: string;
+    itemName: string;
+    metal: string;
+    category: string;
+    isBulkItem: boolean;
+    currentShopId?: number | null;
+    currentShopName?: string | null;
+    availabilityStatus?: string | null;
+    availableQuantity?: number | null;
+    stockState: StockState;
+    needsReview: boolean;
+    reviewReason?: string | null;
+    entries: StockHistoryEntry[];
+    rows: StockHistoryRow[];
+    notes: string[];
+}
+
+export const useStockItemHistory = (itemId: number | null) => {
+    return useQuery<StockItemHistory>({
+        queryKey: ['stockEntries', 'itemHistory', itemId],
+        queryFn: async () => {
+            const { data } = await api.get<StockItemHistory>(`/StockEntry/item/${itemId}/history`);
+            return data;
+        },
+        enabled: itemId != null,
     });
 };
 

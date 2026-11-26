@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
-import { Edit, Trash2, Plus, FileText, Download, Upload, Printer, Loader2, LayoutGrid, Table as TableIcon } from "lucide-react";
+import { Edit, Trash2, Plus, FileText, Download, Upload, Printer, Loader2, LayoutGrid, Table as TableIcon, History } from "lucide-react";
 import { format } from "date-fns";
 import { useNavigate } from "react-router-dom";
 import { cn } from "@/lib/utils";
@@ -23,10 +23,14 @@ import api from "@/lib/axios";
 
 import {
   useStockEntries,
+  useStockItems,
   useDeleteStockEntry,
   useStockEntryTemplate,
   useStockEntryExport,
+  type StockItemView,
 } from "@/hooks/useStockEntry";
+import { StockItemHistoryDrawer } from "@/components/stock/StockItemHistoryDrawer";
+import { STOCK_STATE_ORDER, stockStateClass, stockStateLabel } from "@/lib/stock/availabilityLabel";
 import { StockImportDialog } from "@/components/forms/Stock-Entry/StockImportDialog";
 import { StockImageManagerDialog } from "@/components/forms/Stock-Entry/StockImageManagerDialog";
 import { useShops } from "@/hooks/useShop";
@@ -79,6 +83,74 @@ interface StockRecordFields {
   stockEntryType?: string | null;
   modeOfStock?: string | null;
   createDate: string | Date;
+  isBulkItem?: boolean;
+  /** Set in the one-row-per-item view. */
+  itemView?: StockItemView;
+}
+
+/** One-row-per-item view: the line's stock state, what it is (bulk), and how many stored rows the item has. */
+function ItemViewRecord({ v }: { v: StockItemView }) {
+  const kind = v.rowKind === "TransferPart" ? "Bulk · transferred part" : v.rowKind === "Batch" ? "Bulk batch" : null;
+  return (
+    <div className="flex flex-col items-start gap-1 whitespace-nowrap">
+      <div className="flex flex-wrap items-center gap-1">
+        <span className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold ${stockStateClass(v.stockState)}`}>
+          {stockStateLabel(v.stockState)}
+        </span>
+        {v.needsReview && (
+          <span className="px-2 py-0.5 rounded-full border text-[11px] font-semibold bg-amber-50 text-amber-800 border-amber-200" title={v.reviewReason ?? undefined}>
+            Needs review
+          </span>
+        )}
+      </div>
+      {(kind || v.rowCount > 1) && (
+        <span className="text-[11px] text-muted-foreground">
+          {[kind && `${kind} · ${v.availableQuantity ?? 0} pcs available (all batches)`, v.rowCount > 1 && `${v.rowCount} stored rows`]
+            .filter(Boolean).join(" · ")}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** The summary line above the list: what is being counted in each view. */
+function StockCountSummary({ viewByItem, lines }: { viewByItem: boolean; lines: { itemView?: StockItemView }[] }) {
+  if (!viewByItem) {
+    return (
+      <p className="text-sm text-gray-700">
+        <span className="font-semibold">{lines.length.toLocaleString("en-IN")} stock records</span>
+        <span className="text-gray-500"> · every stored row, including sale, dispatch and return records</span>
+      </p>
+    );
+  }
+  const counts = new Map<string, number>();
+  let review = 0;
+  for (const l of lines) {
+    const state = l.itemView?.stockState ?? "";
+    counts.set(state, (counts.get(state) ?? 0) + 1);
+    if (l.itemView?.needsReview) review += 1;
+  }
+  const ordered = [
+    ...STOCK_STATE_ORDER.filter((s) => counts.has(s)),
+    ...[...counts.keys()].filter((s) => !(STOCK_STATE_ORDER as readonly string[]).includes(s)),
+  ];
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+      <span className="font-semibold text-gray-800">
+        {lines.length.toLocaleString("en-IN")} items &amp; bulk batches
+      </span>
+      {ordered.map((s) => (
+        <span key={s} className={`px-2 py-0.5 rounded-full border text-xs ${stockStateClass(s)}`}>
+          {stockStateLabel(s)} {(counts.get(s) ?? 0).toLocaleString("en-IN")}
+        </span>
+      ))}
+      {review > 0 && (
+        <span className="px-2 py-0.5 rounded-full border text-xs bg-amber-50 text-amber-800 border-amber-200">
+          Needs review {review.toLocaleString("en-IN")}
+        </span>
+      )}
+    </div>
+  );
 }
 
 function describeStockRecord(r: StockRecordFields, isEarliest: boolean, complete: boolean): { label: string; className: string } {
@@ -155,18 +227,29 @@ export const Stock = () => {
 
   const allShops = allShopsResponse?.data || [];
 
-  const {
-    data: stockEntries = [],
-    isLoading,
-    isError: stockEntriesFailed,
-    error: stockEntriesError,
-    refetch: refetchStockEntries,
-  } = useStockEntries({
+  // One row per physical item (default, owner P1-1) or every stored row. Bulk items: one row per batch (P1-2).
+  const [viewByItem, setViewByItem] = usePersistedState<boolean>("stock_viewByItem", true);
+  const [historyItemId, setHistoryItemId] = useState<number | null>(null);
+  const serverFilters = {
     shopId: filterShopId,
     metal: filterMetal || undefined,
     fromDate: fromDate || undefined,
     toDate: toDate || undefined,
-  });
+  };
+  const allRowsQuery = useStockEntries(serverFilters, !viewByItem);
+  const itemsQuery = useStockItems(serverFilters, viewByItem);
+  const activeQuery = viewByItem ? itemsQuery : allRowsQuery;
+  const isLoading = activeQuery.isLoading;
+  const stockEntriesFailed = activeQuery.isError;
+  const stockEntriesError = activeQuery.error;
+  const refetchStockEntries = activeQuery.refetch;
+  // In item view each row carries its item's flags; the columns below read the same entry fields either way.
+  const stockEntries = useMemo(
+    () => viewByItem
+      ? (itemsQuery.data ?? []).map((v) => ({ ...v.entry, itemView: v }))
+      : (allRowsQuery.data ?? []).map((e) => ({ ...e, itemView: undefined as StockItemView | undefined })),
+    [viewByItem, itemsQuery.data, allRowsQuery.data],
+  );
   // A failed request must never look like "no stock entries".
   const loadErrorText = useMemo(() => {
     if (!stockEntriesFailed) return "";
@@ -518,6 +601,28 @@ export const Stock = () => {
               </Button>
           </div>
 
+          {/* Rows toggle: one row per physical item (bulk: per batch) or every stored row */}
+          <div className="bg-muted p-1 rounded-lg flex items-center gap-1 border shrink-0">
+              <Button
+                  variant={viewByItem ? "default" : "ghost"}
+                  size="sm"
+                  onClick={() => { setViewByItem(true); setPage(1); }}
+                  className={cn("h-8 px-2", viewByItem && "bg-white text-black shadow-sm hover:bg-white")}
+                  title="One row per physical item; bulk items one row per batch"
+              >
+                  One row per item
+              </Button>
+              <Button
+                  variant={!viewByItem ? "default" : "ghost"}
+                  size="sm"
+                  onClick={() => { setViewByItem(false); setPage(1); }}
+                  className={cn("h-8 px-2", !viewByItem && "bg-white text-black shadow-sm hover:bg-white")}
+                  title="Every stored stock row, including sale and return records"
+              >
+                  All rows
+              </Button>
+          </div>
+
           {hasActiveFilters && (
             <Button variant="destructive" onClick={handleClearFilters} size="sm" className="shrink-0 h-10">
               Clear Filters
@@ -717,6 +822,11 @@ export const Stock = () => {
         </div>
       </div>
 
+      {/* What is counted: the same lines as the list below, after every filter */}
+      {!isLoading && !stockEntriesFailed && (
+        <StockCountSummary viewByItem={viewByItem} lines={filteredAndSortedData} />
+      )}
+
       {/* Content Views */}
       {isLoading ? (
           <div className="flex justify-center py-8"><p className="text-gray-500">Loading stock entries...</p></div>
@@ -733,8 +843,8 @@ export const Stock = () => {
               <p className="text-gray-500">No stock entries found.</p>
               {hasActiveFilters && (
                 <p className="mt-2 text-sm text-amber-700">
-                  Filters are active (they are remembered between visits). {stockEntries.length} record
-                  {stockEntries.length === 1 ? "" : "s"} loaded before the text filters.{" "}
+                  Filters are active (they are remembered between visits). {stockEntries.length}{" "}
+                  {viewByItem ? "item line" : "stock record"}{stockEntries.length === 1 ? "" : "s"} loaded before the text filters.{" "}
                   <button type="button" className="underline font-medium" onClick={handleClearFilters}>Clear filters</button>
                 </p>
               )}
@@ -796,8 +906,9 @@ export const Stock = () => {
                 },
                 {
                   key: "record",
-                  label: "Record",
+                  label: viewByItem ? "Status" : "Record",
                   render: (r: StockRecordFields) => {
+                    if (r.itemView) return <ItemViewRecord v={r.itemView} />;
                     const stats = itemRowStats.get(r.itemId);
                     const kind = describeStockRecord(r, stats?.earliestId === r.id, listIsComplete);
                     return (
@@ -1094,6 +1205,11 @@ export const Stock = () => {
               loading={isLoading}
               actions={[
                 {
+                  icon: <History className="h-4 w-4" />,
+                  onClick: (row: StockRecordFields) => setHistoryItemId(row.itemId),
+                  label: "History",
+                },
+                {
                   icon: printingId ? <Loader2 className="h-4 w-4 animate-spin" /> : <Printer className="h-4 w-4" />,
                   onClick: (row: any) => handlePrintTag(row.itemId),
                   label: printingId ? "Printing..." : "Print Tag",
@@ -1188,7 +1304,12 @@ export const Stock = () => {
                                               {r.stockEntryType}
                                           </span>
                                       </div>
-                                      {(() => {
+                                      {r.itemView ? (
+                                          <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px]">
+                                              <ItemViewRecord v={r.itemView} />
+                                              <span className="text-gray-500">{shopNameById.get(Number(r.shopId)) ?? (r.shopId ? `Shop ${r.shopId}` : "—")}</span>
+                                          </div>
+                                      ) : (() => {
                                           const stats = itemRowStats.get(r.itemId);
                                           const kind = describeStockRecord(r, stats?.earliestId === r.id, listIsComplete);
                                           return (
@@ -1349,11 +1470,14 @@ export const Stock = () => {
                                       <span>{format(new Date(r.createDate), "hh:mm a")}</span>
                                   </div>
                                   <div className="flex gap-1">
-                                      <Button 
-                                          variant="ghost" 
-                                          size="sm" 
-                                          className="h-8 w-8 p-0" 
-                                          onClick={() => handlePrintTag(r.itemId)} 
+                                      <Button variant="ghost" size="sm" className="h-8 w-8 p-0" onClick={() => setHistoryItemId(r.itemId)} title="History">
+                                          <History className="h-4 w-4 text-gray-600 hover:text-gray-900" />
+                                      </Button>
+                                      <Button
+                                          variant="ghost"
+                                          size="sm"
+                                          className="h-8 w-8 p-0"
+                                          onClick={() => handlePrintTag(r.itemId)}
                                           title="Print Tag"
                                           disabled={printingId === r.itemId}
                                       >
@@ -1432,6 +1556,8 @@ export const Stock = () => {
       />
 
       {importFile && <StockImportDialog file={importFile} onClose={() => setImportFile(null)} />}
+
+      <StockItemHistoryDrawer itemId={historyItemId} onClose={() => setHistoryItemId(null)} />
     </div>
   );
 };
