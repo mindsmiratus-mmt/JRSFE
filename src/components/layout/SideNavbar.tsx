@@ -3,6 +3,7 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { getModulePermissions } from '@/utils/permission';
+import { SALE_APPROVAL_MODULE } from '@/hooks/useSaleItemAvailability';
 import {
   LayoutDashboard,
   Users,
@@ -85,7 +86,7 @@ const menuItems: MenuItem[] = [
       // Supplier purchase receipt (Receive Stock) uses the existing Stock module permission.
       { name: 'Receive Stock', path: '/admin/stock/receive', module: 'Stock', icon: PackagePlus },
       { name: 'Purchase Receipts', path: '/admin/purchase-receipts', module: 'Stock', icon: FileText },
-      { name: 'Sale Approval', path: '/admin/sale-item-availability', module: 'Sale Item Availability', icon: CheckCircle2 },
+      { name: 'Sale Approval', path: '/admin/sale-item-availability', module: SALE_APPROVAL_MODULE, icon: CheckCircle2 },
       { name: 'Stock Available', path: '/admin/stock-available', module: 'Stock Available', icon: CheckCircle2 },
       // { name: 'Stock Movement', path: '/admin/stock-movement', module: 'Stock Movement', icon: ArrowLeftRight },
       { name: 'Stock Transfer', path: '/admin/stock-transfer', module: 'Stock Transfer', icon: ArrowLeftRight },

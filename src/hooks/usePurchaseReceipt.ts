@@ -43,6 +43,8 @@ export interface CreatePurchaseReceiptRequest {
     shopId: number;
     supplierInvoiceNo: string;
     supplierInvoiceDate: string;
+    /** yyyy-MM-dd of an older receipt entered late; omit for today (the server stamps the save time). */
+    receivedDate?: string;
     invoicePieces?: number | null;
     invoiceGrossWeight?: number | null;
     invoiceNetWeight?: number | null;
@@ -179,6 +181,8 @@ export const useCreatePurchaseReceipt = () => {
             queryClient.invalidateQueries({ queryKey: ["purchaseReceipts"] });
             // The new pieces are pending Sale Approval.
             queryClient.invalidateQueries({ queryKey: ["stockNotInAvailability"] });
+            // New item names typed on this receipt appear in the item lists.
+            queryClient.invalidateQueries({ queryKey: ["stock-items"] });
         },
     });
 };

@@ -71,6 +71,20 @@ export const useAllBrand = () => {
     });
 };
 
+/** Item names used in a category (and its parent, for a child category). Empty until a category is chosen. */
+export const useCategoryItemNames = (category: string | null | undefined) => {
+    const c = category?.trim() ?? '';
+    return useQuery<string[]>({
+        queryKey: ['stock-items', 'category', c.toLowerCase()],
+        queryFn: async () => {
+            const { data } = await api.get<string[]>(`StockEntry/items`, { params: { category: c } });
+            return data ?? [];
+        },
+        enabled: c.length > 0,
+        staleTime: 5 * 60 * 1000,
+    });
+};
+
 export const useAllSockItems = () => {
     return useQuery<any[]>({
         queryKey: ['stock-items'],

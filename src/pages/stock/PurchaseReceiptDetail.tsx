@@ -4,11 +4,14 @@
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { format } from "date-fns";
-import { FileText, Loader2, Printer } from "lucide-react";
+import { CheckCircle, FileText, Loader2, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { toast } from "@/components/ui/toast";
 import { printTags, usePurchaseReceipt } from "@/hooks/usePurchaseReceipt";
+import { SALE_APPROVAL_MODULE, useApproveSaleItems } from "@/hooks/useSaleItemAvailability";
+import { useAuth } from "@/contexts/AuthContext";
+import { getModulePermissions } from "@/utils/permission";
 
 const money = (n: number | null | undefined) =>
     n == null ? "–" : `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -40,11 +43,24 @@ export const PurchaseReceiptDetail = () => {
     const receiptId = Number(id) || null;
     const { data: r, isLoading, isError } = usePurchaseReceipt(receiptId);
     const [printing, setPrinting] = useState(false);
+    const { permissions, user } = useAuth();
+    const canApprove = getModulePermissions(permissions, user, SALE_APPROVAL_MODULE).hasUpdate;
+    const approveMutation = useApproveSaleItems();
 
     if (isLoading) return <div className="p-6"><Loader2 className="h-5 w-5 animate-spin" /></div>;
     if (isError || !r) return <div className="p-6 text-sm text-red-600">Purchase receipt not found.</div>;
 
-    const pending = r.lines.filter((l) => l.status === "Pending").length;
+    const pendingIds = r.lines.filter((l) => l.status === "Pending").map((l) => l.stockEntryId);
+    const pending = pendingIds.length;
+    // Receipts saved before receiving = approval may still have pending items: approve them all here in one step.
+    const onApproveAll = () =>
+        approveMutation.mutate(pendingIds, {
+            onSuccess: (res) => {
+                if (res.skipped.length === 0) toast.success(`${res.approved.length} item(s) approved for sale`);
+                else toast.error(`${res.approved.length} approved, ${res.skipped.length} not approved: ${res.skipped.map((s) => `${s.tagNumber} (${s.reason})`).join("; ")}`);
+            },
+            onError: () => toast.error("Failed to approve. Nothing was approved."),
+        });
     // Receive Stock calculates the invoice summary from the items; stated values exist only if a client sent them.
     const statedAny = r.invoicePieces != null || r.invoiceGrossWeight != null || r.invoiceNetWeight != null || r.invoiceDiamondCarat != null;
     const onPrint = async () => {
@@ -70,8 +86,14 @@ export const PurchaseReceiptDetail = () => {
                         <Button variant="outline" onClick={onPrint} disabled={printing || r.lines.length === 0}>
                             {printing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Printer className="h-4 w-4 mr-2" />}Print tags
                         </Button>
+                        {pending > 0 && canApprove && (
+                            <Button className="bg-green-600 hover:bg-green-700" onClick={onApproveAll} disabled={approveMutation.isPending}>
+                                {approveMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <CheckCircle className="h-4 w-4 mr-2" />}
+                                Approve all pending ({pending})
+                            </Button>
+                        )}
                         {pending > 0 && (
-                            <Button onClick={() => navigate(`/admin/sale-item-availability?receipt=${r.id}&receiptNo=${encodeURIComponent(r.receiptNo)}`)}>
+                            <Button variant="outline" onClick={() => navigate(`/admin/sale-item-availability?receipt=${r.id}&receiptNo=${encodeURIComponent(r.receiptNo)}`)}>
                                 Open in Sale Approval ({pending})
                             </Button>
                         )}

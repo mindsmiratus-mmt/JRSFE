@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { isAxiosError } from "axios";
-import { Copy, Loader2, PackagePlus, Pencil, Plus, Printer, Save, Trash2, Undo2 } from "lucide-react";
+import { Copy, Loader2, PackagePlus, Pencil, Printer, Save, Trash2, Undo2 } from "lucide-react";
 import { VendorQuickAddDialog } from "@/components/forms/QuickAdd/VendorQuickAddDialog";
 import { CategoryQuickAddDialog } from "@/components/forms/QuickAdd/CategoryQuickAddDialog";
 import { Button } from "@/components/ui/button";
@@ -20,7 +20,7 @@ import { toast } from "@/components/ui/toast";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAllVendors } from "@/hooks/useVendor";
 import { useShops, useShopLookup } from "@/hooks/useShop";
-import { useAllLookUp, useAllBrand, useAllSockItems } from "@/hooks/useLookup";
+import { useAllLookUp, useAllBrand, useAllSockItems, useCategoryItemNames } from "@/hooks/useLookup";
 import { useAllCategory, getStockCategoryOptions } from "@/hooks/useCategory";
 import { useCurrentRates, useCurrentRatePurities, type CurrentRate } from "@/hooks/useCurruntrate";
 import {
@@ -94,6 +94,8 @@ interface HeaderDraft {
     shopId: number | null;
     supplierInvoiceNo: string;
     supplierInvoiceDate: string | null;
+    /** Day the goods were received (yyyy-MM-dd). null = today: a restored draft never back-dates a receipt by itself. */
+    receivedDate: string | null;
     /** Tax as printed on the supplier invoice (entered; no purchase tax rule exists). Everything else is calculated. */
     invoiceTaxAmount: string;
     remarks: string;
@@ -161,7 +163,7 @@ const emptyLine = (): LineDraft => ({
 
 const emptyHeader = (vendorId: number | null = null, shopId: number | null = null): HeaderDraft => ({
     vendorId, shopId,
-    supplierInvoiceNo: "", supplierInvoiceDate: null,
+    supplierInvoiceNo: "", supplierInvoiceDate: null, receivedDate: null,
     invoiceTaxAmount: "",
     remarks: "",
 });
@@ -356,7 +358,14 @@ export const ReceiveStock = () => {
     const silverPurities: string[] = shopLookup?.silverPurity ?? lookupData?.silverPurity ?? ["925", "999"];
     const goldPurities: string[] = purities?.goldPurity ?? [];
     const diamondPurities: string[] = purities?.diamondPurity ?? [];
-    const categoryOptions = useMemo(() => getStockCategoryOptions(categories), [categories]);
+    // Leaf, active categories that have a code: tag numbering by category needs the code, and the server refuses a
+    // category without one. Leaves are found on the full list, so a parent never turns into a "leaf" here.
+    const { categoryOptions, categoriesWithoutCode } = useMemo(() => {
+        const all = getStockCategoryOptions(categories);
+        const withCode = new Set(categories.filter((c) => c.code?.trim()).map((c) => c.categoryName));
+        const options = all.filter((o) => withCode.has(o.value));
+        return { categoryOptions: options, categoriesWithoutCode: all.length - options.length };
+    }, [categories]);
 
     // ── State ───────────────────────────────────────────────────────────────
     // Draft: browser-local, per user, cleared on save (OD-11). Read once, before the first render.
@@ -458,6 +467,13 @@ export const ReceiveStock = () => {
         ? { ...p, showDiamond: false, diamondCarat: "", dPurityId: "", purchaseDiamondRate: "", clarity: "", color: "", cut: "", shape: "" }
         : { ...p, showDiamond: true });
 
+    // Item names: those used in the chosen category (and its parent); every name until a category is chosen.
+    const { data: categoryItemNames = [] } = useCategoryItemNames(panel.category);
+    const itemOptions = useMemo(() => {
+        const names: string[] = panel.category ? categoryItemNames : stockItems.filter(Boolean);
+        return names.map((n) => ({ value: n, label: n }));
+    }, [panel.category, categoryItemNames, stockItems]);
+
     const panelComputed = useMemo(() => computeLine(panel, rates), [panel, rates]);
     // A line whose category can no longer take new stock (e.g. it just became a parent through Add Category, or was
     // deactivated) is flagged before saving; the server rejects it too. Skipped until the category list has loaded.
@@ -539,6 +555,11 @@ export const ReceiveStock = () => {
             total: roundMoney(taxable + tax),
         };
     }, [lines, computed, header.invoiceTaxAmount]);
+    const todayIso = (() => {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    })();
+    const receivedIsPast = !!header.receivedDate && header.receivedDate < todayIso;
     const headerErrors = [
         !header.vendorId && "Vendor",
         !header.shopId && "Receiving shop",
@@ -560,6 +581,8 @@ export const ReceiveStock = () => {
             shopId: header.shopId!,
             supplierInvoiceNo: header.supplierInvoiceNo.trim(),
             supplierInvoiceDate: header.supplierInvoiceDate!,
+            // Only a past day is sent; today (or nothing) means the server stamps the save time.
+            receivedDate: receivedIsPast ? header.receivedDate! : undefined,
             // Taxable amount and invoice total are calculated by the server; only the tax is entered.
             invoiceTaxAmount: optNum(header.invoiceTaxAmount),
             remarks: header.remarks.trim() || undefined,
@@ -686,20 +709,14 @@ export const ReceiveStock = () => {
                 <div className="bg-white border rounded-md p-4 space-y-3">
                     <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
                         <Field label="Vendor *">
-                            <div className="flex gap-2">
-                                <div className="flex-1 min-w-0">
-                                    <SearchableSelect
-                                        value={header.vendorId ?? undefined}
-                                        onChange={(v) => setH("vendorId", toId(v))}
-                                        placeholder="Select vendor"
-                                        options={vendors.map((v) => ({ value: v.id, label: v.name }))}
-                                    />
-                                </div>
-                                <Button type="button" variant="outline" size="icon" className="shrink-0 h-9 w-9" title="Add new vendor"
-                                    aria-label="Add new vendor" onClick={() => setVendorDialogOpen(true)}>
-                                    <Plus className="h-4 w-4" />
-                                </Button>
-                            </div>
+                            <SearchableSelect
+                                value={header.vendorId ?? undefined}
+                                onChange={(v) => setH("vendorId", toId(v))}
+                                placeholder="Select vendor"
+                                options={vendors.map((v) => ({ value: v.id, label: v.name }))}
+                                onAdd={() => setVendorDialogOpen(true)}
+                                addLabel="Add new vendor"
+                            />
                         </Field>
                         <Field
                             label="Invoice no *"
@@ -725,8 +742,16 @@ export const ReceiveStock = () => {
                                 options={shops.map((s) => ({ value: s.id, label: s.name }))}
                             />
                         </Field>
-                        <Field label="Received">
-                            <div className="h-10 flex items-center text-sm text-gray-600">Today (set on save)</div>
+                        <Field
+                            label="Received *"
+                            hint={receivedIsPast && <p className="text-xs text-amber-700">Older receipt: recorded as received on this day</p>}
+                        >
+                            {/* Default today; pick an earlier day to enter goods received before they were recorded here. */}
+                            <DateInput
+                                value={header.receivedDate ?? todayIso}
+                                max={todayIso}
+                                onValueChange={(v) => setH("receivedDate", !v || v === todayIso ? null : v)}
+                            />
                         </Field>
                     </div>
                     <div className="grid grid-cols-2 md:grid-cols-8 gap-3">
@@ -761,20 +786,27 @@ export const ReceiveStock = () => {
                     </div>
                     {/* Primary details: widths follow the value, not an equal grid. Category / Item / Remarks stretch; short codes stay narrow. */}
                     <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
-                        <Field label="Category *" className="w-full sm:w-auto sm:flex-1 sm:min-w-[13rem] lg:max-w-[18rem]">
-                            <div className="flex gap-2">
-                                <div className="flex-1 min-w-0">
-                                    <SearchableSelect value={p.category} onChange={(v) => onCategoryChange(v ? String(v) : "")} placeholder="Category" options={categoryOptions} />
-                                </div>
-                                <Button type="button" variant="outline" size="icon" className="shrink-0 h-9 w-9" title="Add new category"
-                                    aria-label="Add new category" onClick={() => setCategoryDialogOpen(true)}>
-                                    <Plus className="h-4 w-4" />
-                                </Button>
-                            </div>
+                        <Field
+                            label={<>Category *{categoriesWithoutCode > 0 && (
+                                // In the label, not under the field, so the row stays aligned.
+                                <span className="ml-1 font-normal text-gray-400" title="Add the code under Admin → Category to use them here">
+                                    ({categoriesWithoutCode} without code hidden)
+                                </span>
+                            )}</>}
+                            className="w-full sm:w-auto sm:flex-1 sm:min-w-[13rem] lg:max-w-[18rem]"
+                        >
+                            <SearchableSelect value={p.category} onChange={(v) => onCategoryChange(v ? String(v) : "")} placeholder="Category"
+                                options={categoryOptions} onAdd={() => setCategoryDialogOpen(true)} addLabel="Add new category" />
                         </Field>
-                        <Field label="Item *" className="w-full sm:w-auto sm:flex-1 sm:min-w-[11rem] lg:max-w-[16rem]">
-                            <SearchableSelect value={p.itemName} onChange={(v) => setP("itemName", v ? String(v) : "")} placeholder="Item name"
-                                options={stockItems.filter(Boolean).map((i: string) => ({ value: i, label: i }))} allowCustomValue />
+                        <Field
+                            label={<>Item *{p.category && <span className="ml-1 font-normal text-gray-500">in {p.category}</span>}</>}
+                            className="w-full sm:w-auto sm:flex-1 sm:min-w-[11rem] lg:max-w-[16rem]"
+                        >
+                            {/* Names used in the chosen category (and its parent); any new name can be typed and used. */}
+                            <SearchableSelect value={p.itemName} onChange={(v) => setP("itemName", v ? String(v).trim() : "")}
+                                placeholder="Item name"
+                                options={itemOptions} allowCustomValue
+                                emptyMessage={p.category ? `No items in ${p.category} yet. Type a new name.` : "Type an item name."} />
                         </Field>
                         <Field label="Metal *" className="w-28">
                             <SimpleSelect value={p.metal} onChange={onMetalChange} options={metalTypes} placeholder="Metal" />
@@ -1019,7 +1051,7 @@ export const ReceiveStock = () => {
                         <h2 className="text-lg font-semibold">Review receipt</h2>
                         <div className="text-sm space-y-1">
                             <div>Vendor: <b>{vendorName}</b> · Invoice <b>{header.supplierInvoiceNo}</b> ({header.supplierInvoiceDate})</div>
-                            <div>Receiving shop: <b>{shopName}</b></div>
+                            <div>Receiving shop: <b>{shopName}</b> · Received <b>{receivedIsPast ? header.receivedDate : "today"}</b></div>
                             <div>{lines.length} line(s), {totals.pieces} piece(s) · Gross {fmt3(totals.gross)} · Net {fmt3(totals.net)} · Pure {fmt3(totals.pure)} · Dia {fmt3(totals.carat)} ct</div>
                             <div>Taxable amount: <b>{money(totals.amount)}</b> · Tax (entered): <b>{money(totals.tax)}</b> · Invoice total: <b>{money(totals.total)}</b></div>
                             <div>Show on website: <b>{lines.filter((l) => l.showOnWebsite).length}</b> of {lines.length} line(s)</div>

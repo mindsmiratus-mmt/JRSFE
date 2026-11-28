@@ -119,7 +119,8 @@ export function StockItemHistoryDrawer({ itemId, onClose }: { itemId: number | n
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="font-semibold">{e.title}</span>
-                        <span className="text-xs text-gray-500">{format(new Date(e.occurredAt), "dd MMM yyyy, hh:mm a")}</span>
+                        <span className="text-xs text-gray-500">{/* Exactly midnight = date only (e.g. an older purchase receipt entered late): no time of day is known. */}
+                          {format(new Date(e.occurredAt), /T00:00:00(\.0+)?$/.test(e.occurredAt) ? "dd MMM yyyy" : "dd MMM yyyy, hh:mm a")}</span>
                         <OriginBadge origin={e.origin} />
                       </div>
                       <div className="text-gray-700">{entryFacts(e, data.isBulkItem).join(" · ")}</div>

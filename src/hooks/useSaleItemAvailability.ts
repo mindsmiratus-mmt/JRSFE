@@ -51,6 +51,47 @@ export interface SaleItemAvailability {
   updatedBy?: string;
 }
 
+/** Permission module of Sale Approval: one name for the sidebar and the page. */
+export const SALE_APPROVAL_MODULE = 'Sale Item Availability';
+
+/** One pending stock row (GET SaleItemAvailability/stock/not-in-availability). `id` is the stock-entry id. */
+export interface PendingSaleApprovalItem {
+  id: string;
+  itemId: number;
+  tagNumber: string;
+  huid?: string | null;
+  itemName: string;
+  category: string;
+  brand?: string | null;
+  metal: string;
+  caratOrKT: string;
+  purityPercent?: string | null;
+  quantity: number;
+  isBulkItem: boolean;
+  grossWeight: number;
+  stoneWeight: number;
+  diamondWeight: number;
+  diamondCarat: number;
+  netWeight: number;
+  pureWeight: number;
+  /** ManualEntry, ExcelImport, PurchaseIn, … */
+  modeOfStock: string;
+  showOnWebsite: boolean;
+  shopId: number;
+  shopName?: string | null;
+  vendorId?: number | null;
+  vendorName?: string | null;
+  purchaseReceiptId?: number | null;
+  receiptNo?: string | null;
+  createDate: string;
+  createdBy: string;
+}
+
+export interface SaleApprovalResult {
+  approved: { itemId: number; tagNumber: string; quantity: number; isBulkItem: boolean; stockEntryIds: string[] }[];
+  skipped: { id: string; itemId: number; tagNumber: string; reason: string }[];
+}
+
 export interface ApproveSaleItemData {
   createDate?: string;
   createdBy?: string;
@@ -86,10 +127,11 @@ export const useStockNotInAvailability = (overrideShopId?: number | string | nul
     ? (overrideShopId ? String(overrideShopId) : undefined)
     : (selectedShop?.id ? String(selectedShop.id) : undefined);
 
-  return useQuery<SaleItemAvailability[]>({
+  return useQuery<PendingSaleApprovalItem[]>({
     queryKey: ['stockNotInAvailability', shopId],
     queryFn: async () => {
-      const { data } = await api.get<SaleItemAvailability[]>(
+      // The server returns every pending row of every shop (shopId is not applied there); callers filter.
+      const { data } = await api.get<PendingSaleApprovalItem[]>(
         '/SaleItemAvailability/stock/not-in-availability',
         {
           params: { shopId },
@@ -123,17 +165,24 @@ export const useSaleItemsByStatus = (status: string, overrideShopId?: number | s
   });
 };
 
-// 3. Approve Multiple Sale Items (POST)
+// 3. Approve pending stock rows (POST). Only the stock-entry ids are sent; the server reads quantity, tag and
+// weight from the stock rows, approves each item once and reports what it skipped.
 export const useApproveSaleItems = () => {
   const queryClient = useQueryClient();
 
-  return useMutation<void, Error, ApproveSaleItemData[]>({
-    mutationFn: async (items) => {
-      await api.post('/SaleItemAvailability/approve', items);
+  return useMutation<SaleApprovalResult, Error, string[]>({
+    mutationFn: async (stockEntryIds) => {
+      const { data } = await api.post<SaleApprovalResult>(
+        '/SaleItemAvailability/approve',
+        stockEntryIds.map((id) => ({ id }))
+      );
+      return data;
     },
-    onSuccess: () => {
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['stockNotInAvailability'] });
       queryClient.invalidateQueries({ queryKey: ['saleItems'] });
+      queryClient.invalidateQueries({ queryKey: ['purchaseReceipt'] });
+      queryClient.invalidateQueries({ queryKey: ['purchaseReceipts'] });
     },
   });
 };

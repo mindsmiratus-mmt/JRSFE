@@ -567,8 +567,9 @@ export const SaleForm = ({ onCancel, editOrderId }: SaleFormProps) => {
   const handleBarcodeScan = (decodedText: string) => {
     const trimmed = decodedText.trim();
 
+    // New-format tags contain letters (e.g. 2611001LR): match case-insensitively; old tags are digits only.
     const matched = availableItems?.find(
-      (item: SaleItemAvailability) => item.tagNumber === trimmed
+      (item: SaleItemAvailability) => (item.tagNumber ?? "").trim().toUpperCase() === trimmed.toUpperCase()
     );
 
     if (matched) {
