@@ -1,5 +1,5 @@
 // hooks/useStockEntry.ts
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import api from '@/lib/axios';
 
 // ========================
@@ -291,6 +291,47 @@ export interface StockItemView {
     availableQuantity?: number | null;
 }
 
+/** Same endpoint with `page`: one page plus the summary of every filtered line (the text filters run on the server). */
+export interface StockItemsPageParams extends StockEntriesFilter {
+    page: number;
+    pageSize: number;
+    itemId?: string;
+    itemName?: string;
+    category?: string;
+    entryType?: string;
+}
+
+export interface StockRegisterSummary {
+    /** Lines (items & bulk batches) after every filter. */
+    total: number;
+    /** Lines per stock state; the values add up to `total`. */
+    states: Record<string, number>;
+    needsReview: number;
+}
+
+export interface StockItemsPage {
+    data: StockItemView[];
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+    summary: StockRegisterSummary;
+}
+
+export const useStockItemsPage = (params: StockItemsPageParams, enabled = true) => {
+    return useQuery<StockItemsPage>({
+        // Under 'stockEntries' so every stock mutation that refreshes the list refreshes this view too.
+        queryKey: ['stockEntries', 'onePerItemPage', params],
+        queryFn: async () => {
+            const { data } = await api.get<StockItemsPage>('/StockEntry/one-per-item', { params });
+            return data;
+        },
+        enabled,
+        // Keep the current page on screen while the next page or filter loads.
+        placeholderData: keepPreviousData,
+    });
+};
+
 export const useStockItems = (filters?: StockEntriesFilter, enabled = true) => {
     return useQuery<StockItemView[]>({
         // Under 'stockEntries' so every stock mutation that refreshes the list refreshes this view too.
@@ -303,14 +344,32 @@ export const useStockItems = (filters?: StockEntriesFilter, enabled = true) => {
     });
 };
 
-// 1b. Item history, derived from purchase, transfer, invoice and return documents. Read-only.
+// 1b. Item history: stored lifecycle events (Recorded) plus, for older steps, entries rebuilt from the documents. Read-only.
+export type StockHistoryOrigin = 'Recorded' | 'FromDocuments';
+
+/** The staff marker the backfill stores when the historical staff member is not known. */
+export const UNRECORDED_STAFF = 'Not recorded (historical)';
+
 export interface StockHistoryEntry {
     type: 'StockAdded' | 'TransferredOut' | 'TransferredIn' | 'Sold' | 'Returned' | 'StockAdjusted' | 'Cancelled';
     title: string;
+    /** Oldest first in the response. */
     occurredAt: string;
     shopName?: string | null;
     documentNo?: string | null;
+    /** Older one-line text, kept for compatibility; the drawer shows the structured fields below. */
     details?: string | null;
+    origin: StockHistoryOrigin;
+    sourceKey?: string | null;
+    /** Supplier/customer copied at the time (Recorded only). */
+    partyName?: string | null;
+    /** Staff member (Recorded only); null or UNRECORDED_STAFF = not known. */
+    recordedBy?: string | null;
+    quantity?: number | null;
+    /** Transfers: the other shop. */
+    otherShopName?: string | null;
+    /** What the structured fields don't say (import, cancel reason, return outcome, website dispatch…). */
+    note?: string | null;
 }
 
 export interface StockHistoryRow {

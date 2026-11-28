@@ -2,8 +2,49 @@ import { useState } from "react";
 import { format } from "date-fns";
 import { Loader2 } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { useStockItemHistory, type StockHistoryEntry } from "@/hooks/useStockEntry";
+import { UNRECORDED_STAFF, useStockItemHistory, type StockHistoryEntry } from "@/hooks/useStockEntry";
 import { stockStateLabel } from "@/lib/stock/availabilityLabel";
+
+const staffVerb: Record<StockHistoryEntry["type"], string> = {
+  StockAdded: "Received by",
+  TransferredOut: "Sent by",
+  TransferredIn: "Received by",
+  Sold: "Sold by",
+  Returned: "Received by",
+  StockAdjusted: "By",
+  Cancelled: "By",
+};
+
+/** Shop, other shop (transfers), reference, quantity, party and staff: only what is known, nothing invented. */
+function entryFacts(e: StockHistoryEntry, isBulk: boolean): string[] {
+  const shops = e.otherShopName
+    ? e.type === "TransferredIn" ? `${e.shopName ?? "—"} ← ${e.otherShopName}` : `${e.shopName ?? "—"} → ${e.otherShopName}`
+    : e.shopName;
+  const qty = e.quantity != null && (isBulk || e.quantity !== 1) ? `${e.quantity} pcs` : null;
+  const party = e.partyName ? `${e.type === "StockAdded" ? "Supplier" : "Customer"}: ${e.partyName}` : null;
+  const staff = e.recordedBy && e.recordedBy !== UNRECORDED_STAFF
+    ? `${staffVerb[e.type] ?? "By"} ${e.recordedBy}`
+    : `Staff: ${UNRECORDED_STAFF}`;
+  return [shops, e.documentNo, qty, party, e.note, staff].filter((x): x is string => !!x);
+}
+
+function OriginBadge({ origin }: { origin: StockHistoryEntry["origin"] }) {
+  return origin === "Recorded" ? (
+    <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800"
+      title="Saved when this step happened (or by the reviewed historical backfill)">Recorded</span>
+  ) : (
+    <span className="rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 text-[10px] font-semibold text-gray-600"
+      title="Rebuilt from the purchase, transfer, invoice or return documents; no staff or party details">From documents</span>
+  );
+}
+
+function sourceFooter(entries: StockHistoryEntry[]): string {
+  const recorded = entries.some((e) => e.origin === "Recorded");
+  const derived = entries.some((e) => e.origin !== "Recorded");
+  if (recorded && !derived) return "Recorded: each entry was saved when the step happened (or by the reviewed historical backfill).";
+  if (recorded && derived) return "Recorded entries were saved when the step happened; From documents entries are rebuilt from purchase, transfer, invoice and return records. Earlier changes made with Stock Edit are not recorded.";
+  return "From documents: rebuilt from purchase, transfer, invoice and return records. Earlier changes made with Stock Edit are not recorded.";
+}
 
 const entryDot: Record<StockHistoryEntry["type"], string> = {
   StockAdded: "bg-emerald-500",
@@ -16,8 +57,9 @@ const entryDot: Record<StockHistoryEntry["type"], string> = {
 };
 
 /**
- * Read-only item history: the seven short entry types, derived from purchase, transfer, invoice and return documents
- * (docs/Stock/STOCK_IDENTITY_AND_LEDGER_AUDIT.md §5.4, §11). Shows the item's stored rows on request; changes nothing.
+ * Read-only item lifecycle, oldest first: stored lifecycle events (Recorded) merged with entries rebuilt from the
+ * documents for steps without one (From documents), never both for the same step (the API merges them;
+ * docs/Stock/STOCK_IDENTITY_AND_LEDGER_AUDIT.md §13–§14). Loaded only when the drawer opens. Changes nothing.
  */
 export function StockItemHistoryDrawer({ itemId, onClose }: { itemId: number | null; onClose: () => void }) {
   const { data, isLoading, isError, error } = useStockItemHistory(itemId);
@@ -65,20 +107,22 @@ export function StockItemHistoryDrawer({ itemId, onClose }: { itemId: number | n
 
             {/* History */}
             {data.entries.length === 0 ? (
-              <p className="text-gray-500">No history recorded for this item.</p>
+              <div className="rounded-lg border border-dashed p-4 text-gray-500">
+                <p className="font-medium text-gray-700">No history for this item yet.</p>
+                <p className="mt-1 text-xs">No purchase, transfer, sale or return is recorded or found in the documents. The stored stock rows are listed below.</p>
+              </div>
             ) : (
               <ol className="space-y-3">
                 {data.entries.map((e, i) => (
-                  <li key={i} className="flex gap-3">
+                  <li key={e.sourceKey ?? i} className="flex gap-3">
                     <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${entryDot[e.type] ?? "bg-gray-400"}`} />
                     <div className="min-w-0">
-                      <div className="flex flex-wrap items-baseline gap-x-2">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="font-semibold">{e.title}</span>
                         <span className="text-xs text-gray-500">{format(new Date(e.occurredAt), "dd MMM yyyy, hh:mm a")}</span>
+                        <OriginBadge origin={e.origin} />
                       </div>
-                      <div className="text-gray-700">
-                        {[e.shopName, e.documentNo, e.details].filter(Boolean).join(" · ")}
-                      </div>
+                      <div className="text-gray-700">{entryFacts(e, data.isBulkItem).join(" · ")}</div>
                     </div>
                   </li>
                 ))}
@@ -88,7 +132,7 @@ export function StockItemHistoryDrawer({ itemId, onClose }: { itemId: number | n
             {data.notes.map((n, i) => (
               <p key={i} className="text-xs text-amber-800">{n}</p>
             ))}
-            <p className="text-xs text-gray-500">Built from purchase, transfer, invoice and return records. Earlier changes made with Stock Edit are not recorded.</p>
+            {data.entries.length > 0 && <p className="text-xs text-gray-500">{sourceFooter(data.entries)}</p>}
 
             {/* Stored rows, as they are */}
             <div>

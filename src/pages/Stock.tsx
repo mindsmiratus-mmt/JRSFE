@@ -23,11 +23,12 @@ import api from "@/lib/axios";
 
 import {
   useStockEntries,
-  useStockItems,
+  useStockItemsPage,
   useDeleteStockEntry,
   useStockEntryTemplate,
   useStockEntryExport,
   type StockItemView,
+  type StockRegisterSummary,
 } from "@/hooks/useStockEntry";
 import { StockItemHistoryDrawer } from "@/components/stock/StockItemHistoryDrawer";
 import { STOCK_STATE_ORDER, stockStateClass, stockStateLabel } from "@/lib/stock/availabilityLabel";
@@ -66,6 +67,16 @@ function usePersistedState<T>(key: string, defaultValue: T): [T, (value: T | ((v
   }, [key, state]);
 
   return [state, setState];
+}
+
+/** The value, once it has stopped changing for `delayMs` (typing in a search box sends one request, not one per key). */
+function useDebouncedValue<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), delayMs);
+    return () => clearTimeout(timer);
+  }, [value, delayMs]);
+  return debounced;
 }
 
 /**
@@ -113,23 +124,22 @@ function ItemViewRecord({ v }: { v: StockItemView }) {
   );
 }
 
-/** The summary line above the list: what is being counted in each view. */
-function StockCountSummary({ viewByItem, lines }: { viewByItem: boolean; lines: { itemView?: StockItemView }[] }) {
+/**
+ * The summary line above the list: what is being counted in each view. All rows: the loaded rows after the filters.
+ * One row per item: the server's summary of every filtered line (not just the page shown).
+ */
+function StockCountSummary({ viewByItem, recordCount, summary }: { viewByItem: boolean; recordCount: number; summary?: StockRegisterSummary }) {
   if (!viewByItem) {
     return (
       <p className="text-sm text-gray-700">
-        <span className="font-semibold">{lines.length.toLocaleString("en-IN")} stock records</span>
+        <span className="font-semibold">{recordCount.toLocaleString("en-IN")} stock records</span>
         <span className="text-gray-500"> · every stored row, including sale, dispatch and return records</span>
       </p>
     );
   }
-  const counts = new Map<string, number>();
-  let review = 0;
-  for (const l of lines) {
-    const state = l.itemView?.stockState ?? "";
-    counts.set(state, (counts.get(state) ?? 0) + 1);
-    if (l.itemView?.needsReview) review += 1;
-  }
+  if (!summary) return null;
+  const counts = new Map<string, number>(Object.entries(summary.states ?? {}).filter(([, n]) => n > 0));
+  const review = summary.needsReview ?? 0;
   const ordered = [
     ...STOCK_STATE_ORDER.filter((s) => counts.has(s)),
     ...[...counts.keys()].filter((s) => !(STOCK_STATE_ORDER as readonly string[]).includes(s)),
@@ -137,7 +147,7 @@ function StockCountSummary({ viewByItem, lines }: { viewByItem: boolean; lines: 
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
       <span className="font-semibold text-gray-800">
-        {lines.length.toLocaleString("en-IN")} items &amp; bulk batches
+        {summary.total.toLocaleString("en-IN")} items &amp; bulk batches
       </span>
       {ordered.map((s) => (
         <span key={s} className={`px-2 py-0.5 rounded-full border text-xs ${stockStateClass(s)}`}>
@@ -236,8 +246,22 @@ export const Stock = () => {
     fromDate: fromDate || undefined,
     toDate: toDate || undefined,
   };
+  // One row per item: the server applies every filter (text filters after a short pause in typing), counts every
+  // filtered line and returns only the requested page. All rows: unchanged, loaded once and filtered here.
+  const textFilters = useDebouncedValue(
+    { itemId: filterItemId.trim(), itemName: filterItemName.trim(), category: filterCategory.trim() },
+    300,
+  );
   const allRowsQuery = useStockEntries(serverFilters, !viewByItem);
-  const itemsQuery = useStockItems(serverFilters, viewByItem);
+  const itemsQuery = useStockItemsPage({
+    ...serverFilters,
+    itemId: textFilters.itemId || undefined,
+    itemName: textFilters.itemName || undefined,
+    category: textFilters.category || undefined,
+    entryType: filterEntryType.trim() || undefined,
+    page,
+    pageSize,
+  }, viewByItem);
   const activeQuery = viewByItem ? itemsQuery : allRowsQuery;
   const isLoading = activeQuery.isLoading;
   const stockEntriesFailed = activeQuery.isError;
@@ -246,7 +270,7 @@ export const Stock = () => {
   // In item view each row carries its item's flags; the columns below read the same entry fields either way.
   const stockEntries = useMemo(
     () => viewByItem
-      ? (itemsQuery.data ?? []).map((v) => ({ ...v.entry, itemView: v }))
+      ? (itemsQuery.data?.data ?? []).map((v) => ({ ...v.entry, itemView: v }))
       : (allRowsQuery.data ?? []).map((e) => ({ ...e, itemView: undefined as StockItemView | undefined })),
     [viewByItem, itemsQuery.data, allRowsQuery.data],
   );
@@ -293,8 +317,9 @@ export const Stock = () => {
     return map;
   }, [vendors]);
 
-  // Client-side filtering and sorting
+  // All rows view: client-side filtering and sorting (item view: already filtered, sorted and paged by the server)
   const filteredAndSortedData = useMemo(() => {
+    if (viewByItem) return stockEntries;
     let result = [...stockEntries];
 
     if (filterItemId.trim() !== "") {
@@ -325,20 +350,25 @@ export const Stock = () => {
     return result.sort((a, b) => {
       return new Date(b.createDate).getTime() - new Date(a.createDate).getTime();
     });
-}, [stockEntries, filterItemId, filterItemName, filterCategory, filterEntryType]);
+}, [viewByItem, stockEntries, filterItemId, filterItemName, filterCategory, filterEntryType]);
 
-  const totalPages = Math.ceil(filteredAndSortedData.length / pageSize) || 1;
+  /** Lines matching the filters: the server's total in item view, the filtered rows in All rows view. */
+  const totalCount = viewByItem ? (itemsQuery.data?.total ?? 0) : filteredAndSortedData.length;
+  const totalPages = Math.ceil(totalCount / pageSize) || 1;
 
   useEffect(() => {
+    // Item view: only against a loaded (not placeholder) page, or a remembered page would be lost while loading.
+    if (viewByItem && (!itemsQuery.data || itemsQuery.isPlaceholderData)) return;
     if (page > totalPages && totalPages > 0) {
       setPage(totalPages);
     }
-  }, [page, totalPages, setPage]);
+  }, [page, totalPages, setPage, viewByItem, itemsQuery.data, itemsQuery.isPlaceholderData]);
 
   const paginatedData = useMemo(() => {
+    if (viewByItem) return filteredAndSortedData;   // the server returned exactly this page
     const start = (page - 1) * pageSize;
     return filteredAndSortedData.slice(start, start + pageSize);
-  }, [filteredAndSortedData, page, pageSize]);
+  }, [viewByItem, filteredAndSortedData, page, pageSize]);
 
   // Shows an item's newest image on all of its rows; the image id skips work when nothing changed.
   const showThumbnail = useCallback(async (itemId: number, first?: StockImageMeta) => {
@@ -824,7 +854,7 @@ export const Stock = () => {
 
       {/* What is counted: the same lines as the list below, after every filter */}
       {!isLoading && !stockEntriesFailed && (
-        <StockCountSummary viewByItem={viewByItem} lines={filteredAndSortedData} />
+        <StockCountSummary viewByItem={viewByItem} recordCount={filteredAndSortedData.length} summary={itemsQuery.data?.summary} />
       )}
 
       {/* Content Views */}
@@ -838,13 +868,13 @@ export const Stock = () => {
                 Try again
               </Button>
           </div>
-      ) : filteredAndSortedData.length === 0 ? (
+      ) : totalCount === 0 ? (
           <div className="bg-white rounded-lg p-8 text-center border border-gray-200">
               <p className="text-gray-500">No stock entries found.</p>
               {hasActiveFilters && (
                 <p className="mt-2 text-sm text-amber-700">
-                  Filters are active (they are remembered between visits). {stockEntries.length}{" "}
-                  {viewByItem ? "item line" : "stock record"}{stockEntries.length === 1 ? "" : "s"} loaded before the text filters.{" "}
+                  Filters are active (they are remembered between visits).{" "}
+                  {!viewByItem && <>{stockEntries.length} stock record{stockEntries.length === 1 ? "" : "s"} loaded before the text filters.{" "}</>}
                   <button type="button" className="underline font-medium" onClick={handleClearFilters}>Clear filters</button>
                 </p>
               )}
@@ -1237,7 +1267,7 @@ export const Stock = () => {
               pagination={{
                   page: page,
                   pageSize: pageSize,
-                  total: filteredAndSortedData.length,
+                  total: totalCount,
                   totalPages: totalPages,
                   onPageChange: (newPage: number) => setPage(newPage),
                   onPageSizeChange: (newPageSize: number) => {
@@ -1504,7 +1534,7 @@ export const Stock = () => {
               {totalPages > 0 && (
                   <div className="flex flex-col sm:flex-row justify-between items-center bg-white p-4 rounded-lg border border-gray-200 gap-4 mt-2 shadow-sm">
                       <div className="text-sm text-gray-500 font-medium">
-                          Showing {(page - 1) * pageSize + 1} to {Math.min(page * pageSize, filteredAndSortedData.length)} of {filteredAndSortedData.length} entries
+                          Showing {(page - 1) * pageSize + 1} to {Math.min(page * pageSize, totalCount)} of {totalCount} entries
                       </div>
                       <div className="flex items-center gap-4">
                           <div className="flex items-center gap-2">
