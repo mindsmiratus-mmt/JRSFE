@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { format } from "date-fns";
-import { FileText, PackagePlus } from "lucide-react";
+import { Eye, FileText, PackagePlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -37,7 +37,12 @@ export const PurchaseReceipts = () => {
         { key: "receivedDate", label: "Received", render: (r) => day(r.receivedDate) },
         { key: "createdBy", label: "By" },
         { key: "calcPieces", label: "Pieces" },
-        { key: "pendingCount", label: "Pending / approved", render: (r) => `${r.pendingCount} / ${r.approvedCount}` },
+        {
+            key: "pendingCount", label: "Sale approval",
+            render: (r) => r.pendingCount > 0
+                ? <span className="text-amber-700">{r.pendingCount} pending · {r.approvedCount} approved</span>
+                : <span className="text-green-700">All {r.approvedCount} approved</span>,
+        },
         { key: "calcAmount", label: "Amount", render: (r) => money(r.calcAmount) },
         { key: "hasDifference", label: "Difference", render: (r) => (r.hasDifference ? <span className="text-red-700">⚠ yes</span> : "–") },
     ];
@@ -80,7 +85,7 @@ export const PurchaseReceipts = () => {
                         data={data}
                         loading={isLoading}
                         emptyMessage="No purchase receipts"
-                        actions={[{ label: "Open", onClick: (r) => navigate(`/admin/purchase-receipts/${r.id}`) }]}
+                        actions={[{ label: "Open", icon: <Eye />, onClick:(r) => navigate(`/admin/purchase-receipts/${r.id}`) }]}
                     />
                 </div>
                 {data.length >= 500 && <p className="text-xs text-gray-500">Showing the latest 500; narrow the filters to see older receipts.</p>}
