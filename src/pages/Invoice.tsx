@@ -277,6 +277,14 @@ export const Invoice = () => {
                           <div className="font-semibold font-mono text-gray-800">
                             {r.invoiceNo}
                           </div>
+                          {r.isBackDated && (
+                            <span
+                              className="inline-block text-[10px] px-1.5 rounded border border-amber-300 bg-amber-50 text-amber-800"
+                              title={`Back-dated bill, entered ${r.enteredAt ? new Date(r.enteredAt).toLocaleString("en-IN") : ""}${r.enteredBy ? ` by ${r.enteredBy}` : ""}`}
+                            >
+                              Back-dated
+                            </span>
+                          )}
                           {r.invoiceNo && (
                             <div className="bg-white p-0.5 rounded overflow-hidden">
                               <Barcode
@@ -407,6 +415,14 @@ export const Invoice = () => {
                                   <div className="font-bold text-gray-900 text-base font-mono truncate" title={r.invoiceNo}>
                                       {r.invoiceNo || "—"}
                                   </div>
+                                  {r.isBackDated && (
+                                      <span
+                                          className="inline-block mt-0.5 text-[10px] px-1.5 rounded border border-amber-300 bg-amber-50 text-amber-800"
+                                          title={`Back-dated bill, entered ${r.enteredAt ? new Date(r.enteredAt).toLocaleString("en-IN") : ""}${r.enteredBy ? ` by ${r.enteredBy}` : ""}`}
+                                      >
+                                          Back-dated
+                                      </span>
+                                  )}
                               </div>
                               <div className="flex items-center gap-2 shrink-0">
                                 <span className={`px-2 py-1 rounded text-[10px] font-bold tracking-wider uppercase border

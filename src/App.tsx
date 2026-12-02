@@ -50,6 +50,7 @@ import { StockMovementFormPage } from './components/forms/stock-movement/StockMo
 import { CustomerFormPage } from './components/forms/customer/CustomerFormPage';
 import { CurrentRateFormPage } from './components/forms/currunt-rate/CurrentRateFormPage';
 import { SaleFormPage } from './components/forms/Sale/SaleFormPage';
+import { CounterPos } from './pages/pos/CounterPos';
 import BatchForm from './components/forms/Stock-Entry/BatchForm';
 
 // UI
@@ -162,6 +163,7 @@ const AppRoutes = () => {
         <Route path="reports/return" element={<ReturnReport />} />
         <Route path="reports/metal" element={<MetalReport />} />
 
+        <Route path="pos" element={<CounterPos />} />
         <Route path="sale/new" element={<SaleFormPage />} />
         <Route path="sale/advance/:id" element={<CompleteAdvanceOrderPage />} />
 

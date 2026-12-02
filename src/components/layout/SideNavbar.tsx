@@ -21,6 +21,7 @@ import {
   ArrowLeftRight,
   CheckCircle2,
   ShoppingCart,
+  ScanBarcode,
   ChevronDown,
   Settings,
   RotateCcw,
@@ -101,6 +102,7 @@ const menuItems: MenuItem[] = [
     name: 'Sale',
     icon: ShoppingCart,
     children: [
+      { name: 'Counter POS', path: '/admin/pos', module: 'Sale', icon: ScanBarcode },
       { name: 'Sale', path: '/admin/sale', module: 'Sale', icon: ShoppingCart },
       { name: 'Advance Order', path: '/admin/advance-order', module: 'Advance Order', icon: ClipboardList },
       { name: 'Invoice', path: '/admin/invoice', module: 'Invoice', icon: FileText },

@@ -130,6 +130,10 @@ export interface Invoice {
     id: number;
     invoiceNo: string;
     invoiceDate: string; // ISO string
+    /** Counter POS back-dated bill (Admin): invoiceDate is the bill date, invoiceNo was typed; enteredAt/By = when keyed in. */
+    isBackDated?: boolean;
+    enteredAt?: string | null;
+    enteredBy?: string | null;
     customerId: number;
     customer: CustomerInInvoice;
     shopId: number;
