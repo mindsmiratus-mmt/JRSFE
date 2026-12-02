@@ -126,6 +126,17 @@ const menuItems: MenuItem[] = [
   }
 ];
 
+/** True when `pathname` is `path` itself or a page nested under it (e.g. /admin/sale/new under /admin/sale). */
+const isPathUnder = (pathname: string, path: string) => {
+  const p = pathname.toLowerCase();
+  const base = path.toLowerCase();
+  return p === base || p.startsWith(base + '/');
+};
+
+/** Name of the menu group whose child owns the current page, if any. */
+const findGroupForPath = (pathname: string): string | null =>
+  menuItems.find((item) => item.children?.some((child) => isPathUnder(pathname, child.path)))?.name ?? null;
+
 interface SideNavbarProps {
   open: boolean;
   onClose: () => void;
@@ -135,9 +146,20 @@ export const SideNavbar = ({ open, onClose }: SideNavbarProps) => {
   const { permissions, user } = useAuth();
   const location = useLocation();
 
-  const [openDropdowns, setOpenDropdowns] = useState<string[]>(['Admin', 'Stock', 'Sale', 'Reports']);
+  // Accordion: at most one group is expanded. Every group starts collapsed
+  // except the one that owns the current page, so the user can always see
+  // where they are without the menu growing into one long list.
+  const activeGroup = findGroupForPath(location.pathname);
+  const [openGroup, setOpenGroup] = useState<string | null>(activeGroup);
 
-  const isAdmin = user?.userRoles?.some((ur: any) => ur.role?.name === 'Admin') ?? false;
+  // Navigating to a page in another group (in-page links, back button)
+  // switches the expanded group to follow it (state adjusted during render,
+  // per React's "you might not need an effect" guidance).
+  const [lastActiveGroup, setLastActiveGroup] = useState(activeGroup);
+  if (activeGroup !== lastActiveGroup) {
+    setLastActiveGroup(activeGroup);
+    if (activeGroup) setOpenGroup(activeGroup);
+  }
 
   const hasReadPermission = (moduleName?: string) => {
     if (!moduleName) return true;
@@ -146,11 +168,7 @@ export const SideNavbar = ({ open, onClose }: SideNavbarProps) => {
   };
 
   const toggleDropdown = (name: string) => {
-    setOpenDropdowns((prev) =>
-      prev.includes(name)
-        ? prev.filter((item) => item !== name)
-        : [...prev, name]
-    );
+    setOpenGroup((prev) => (prev === name ? null : name));
   };
 
   return (
@@ -187,12 +205,14 @@ export const SideNavbar = ({ open, onClose }: SideNavbarProps) => {
 
                 if (authorizedChildren.length === 0) return null;
 
-                const isOpen = openDropdowns.includes(item.name);
-                const isChildActive = authorizedChildren.some(child => location.pathname === child.path);
+                const isOpen = openGroup === item.name;
+                const isChildActive = activeGroup === item.name;
 
                 return (
                   <div key={item.name} className="space-y-1">
                     <button
+                      type="button"
+                      aria-expanded={isOpen}
                       onClick={() => toggleDropdown(item.name)}
                       className={cn(
                         "w-full group flex items-center justify-between px-4 py-2.5 text-sm font-medium rounded-md transition-all duration-200",
@@ -211,7 +231,14 @@ export const SideNavbar = ({ open, onClose }: SideNavbarProps) => {
                       />
                     </button>
 
-                    {isOpen && (
+                    {/* Height animates via the 0fr→1fr grid-row trick; collapsed links are inert so Tab skips them. */}
+                    <div
+                      className={cn(
+                        "grid transition-[grid-template-rows] duration-200 ease-in-out",
+                        isOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
+                      )}
+                    >
+                      <div className="overflow-hidden" inert={!isOpen}>
                       <div className="pl-6 space-y-1 mt-1">
                         {authorizedChildren.map((child) => (
                           <NavLink
@@ -245,7 +272,8 @@ export const SideNavbar = ({ open, onClose }: SideNavbarProps) => {
                           </NavLink>
                         ))}
                       </div>
-                    )}
+                      </div>
+                    </div>
                   </div>
                 );
               }
