@@ -225,39 +225,5 @@ export const usePurchaseReceiptInvoiceCheck = (vendorId: number | null, invoiceN
         staleTime: 10_000,
     });
 
-/** Opens one print window with the tag image of every item (GET Tag/print/item/{itemId}, as Stock → New prints one). */
-export const printTags = async (itemIds: number[]): Promise<{ printed: number; failed: number }> => {
-    const printWindow = window.open("", "_blank");
-    if (!printWindow) return { printed: 0, failed: itemIds.length };
-    printWindow.document.write("<html><head><title>Tags</title></head><body><p>Loading tags…</p></body></html>");
-
-    const urls: string[] = [];
-    let failed = 0;
-    for (const id of itemIds) {
-        try {
-            const { data } = await api.get<Blob>(`/Tag/print/item/${id}`, { responseType: "blob" });
-            urls.push(await blobToDataUrl(data));
-        } catch {
-            failed++;
-        }
-    }
-
-    const images = urls
-        .map((u) => `<div style="page-break-after:always;text-align:center"><img src="${u}" style="max-width:100%" /></div>`)
-        .join("");
-    printWindow.document.open();
-    printWindow.document.write(
-        `<html><head><title>Tags</title><style>@page{margin:0}body{margin:0}</style></head><body>${images}` +
-        `<script>window.onload=function(){window.print();setTimeout(function(){window.close();},500);}</script></body></html>`
-    );
-    printWindow.document.close();
-    return { printed: urls.length, failed };
-};
-
-const blobToDataUrl = (blob: Blob) =>
-    new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(reader.error);
-        reader.readAsDataURL(blob);
-    });
+/** Tag printing moved to the shared helper (one print job, exact label size); re-exported for the receipt pages. */
+export { printTags } from "@/lib/stock/tagPrint";

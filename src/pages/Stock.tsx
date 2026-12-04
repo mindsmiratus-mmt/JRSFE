@@ -40,6 +40,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { formatWeight } from "@/utils/number";
 import { useAllVendors } from "@/hooks/useVendor";
 import { useAllLookUp } from "@/hooks/useLookup";
+import { printTags } from "@/lib/stock/tagPrint";
 
 
 // Custom hook for persisting state to localStorage
@@ -507,63 +508,13 @@ export const Stock = () => {
     setImportFile(file);
   };
 
+  // One tag on the label printer at exactly the label size (shared helper, lib/stock/tagPrint.ts).
   const handlePrintTag = async (itemId: number) => {
     try {
       setPrintingId(itemId);
-      
-      const response = await api.get(`/Tag/print/item/${itemId}`, {
-        responseType: 'blob',
-        headers: { 'accept': '*/*' },
-      });
-
-      const blob = response.data;
-      if (!blob || blob.size === 0) {
-        toast.error("Received empty tag image");
-        return;
-      }
-
-      const url = URL.createObjectURL(blob);
-      const printWindow = window.open("", "_blank");
-      if (!printWindow) {
-        toast.error("Popup blocked. Please allow popups for this site.");
-        URL.revokeObjectURL(url);
-        return;
-      }
-
-      printWindow.document.write(`
-        <!DOCTYPE html>
-        <html>
-          <head>
-            <meta charset="utf-8">
-            <title>Print Tag</title>
-            <style>
-              @page {
-                margin: 0;
-              }
-              html, body {
-                margin: 0;
-                padding: 0;
-                background: #ffffff;
-              }
-              img {
-                display: block;
-                margin: 0;
-                padding: 0;
-              }
-            </style>
-          </head>
-          <body>
-            <img src="${url}" alt="Tag" onload="window.print(); setTimeout(function(){ window.close(); }, 500);" />
-          </body>
-        </html>
-      `);
-      printWindow.document.close();
-
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-
-    } catch (error) {
-      console.error("Print error:", error);
-      toast.error("Failed to fetch print image");
+      const { failed, blocked } = await printTags([itemId]);
+      if (blocked) toast.error("Popup blocked. Please allow popups for this site.");
+      else if (failed > 0) toast.error("Failed to fetch print image");
     } finally {
       setPrintingId(null);
     }

@@ -635,8 +635,9 @@ export const ReceiveStock = () => {
         if (!saved) return;
         setPrinting(true);
         try {
-            const { printed, failed } = await printTags(saved.lines.map((l) => l.itemId));
-            if (failed > 0) toast.error(`${failed} tag(s) could not be loaded; ${printed} sent to print`);
+            const { printed, failed, blocked } = await printTags(saved.lines.map((l) => l.itemId));
+            if (blocked) toast.error("Popup blocked. Please allow popups for this site.");
+            else if (failed > 0) toast.error(`${failed} tag(s) could not be loaded; ${printed} sent to print`);
         } finally {
             setPrinting(false);
         }
