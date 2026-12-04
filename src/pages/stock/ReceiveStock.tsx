@@ -108,6 +108,8 @@ interface Draft {
 }
 
 interface Computed {
+    /** Stone weight as saved (0 when no stone is chosen). */
+    stone: number;
     diamondWeight: number;
     net: number;
     pure: number;
@@ -233,7 +235,7 @@ const computeLine = (l: LineDraft, rates: Map<string, CurrentRate>): Computed =>
     }
     if (l.isBulkItem && num(l.quantity) < 1) errors.push("Bulk quantity");
     if (amount.error) errors.push(amount.error);
-    return { diamondWeight, net, pure, purity, amount, errors };
+    return { stone, diamondWeight, net, pure, purity, amount, errors };
 };
 
 const toRequestLine = (l: LineDraft): PurchaseReceiptLineRequest => ({
@@ -550,6 +552,7 @@ export const ReceiveStock = () => {
             net: Number(computed.reduce((s, c) => s + c.net, 0).toFixed(3)),
             pure: Number(computed.reduce((s, c) => s + c.pure, 0).toFixed(3)),
             carat: Number(lines.reduce((s, l) => s + (l.metal === "Others" ? 0 : roundWeightInput(l.diamondCarat)), 0).toFixed(3)),
+            stone: Number(computed.reduce((s, c) => s + c.stone, 0).toFixed(3)),
             amount: taxable,
             tax,
             total: roundMoney(taxable + tax),
@@ -754,11 +757,12 @@ export const ReceiveStock = () => {
                             />
                         </Field>
                     </div>
-                    <div className="grid grid-cols-2 md:grid-cols-8 gap-3">
+                    <div className="grid grid-cols-2 md:grid-cols-9 gap-3">
                         <Field label="Invoice pieces"><ReadOnly value={String(totals.pieces)} /></Field>
                         <Field label="Gross (g)"><ReadOnly value={fmt3(totals.gross)} /></Field>
                         <Field label="Net (g)"><ReadOnly value={fmt3(totals.net)} /></Field>
                         <Field label="Dia ct"><ReadOnly value={fmt3(totals.carat)} /></Field>
+                        <Field label="Stone (g)"><ReadOnly value={fmt3(totals.stone)} /></Field>
                         <Field label="Taxable amount"><ReadOnly value={money(totals.amount)} /></Field>
                         <Field label="Tax (from invoice)">
                             <Input value={header.invoiceTaxAmount} placeholder="0.00" onChange={(e) => setH("invoiceTaxAmount", decimalInput(e.target.value, 2))} />
@@ -856,6 +860,7 @@ export const ReceiveStock = () => {
                             {p.isBulkItem && <span className="text-gray-500">Batch totals: </span>}
                             Net <b>{fmt3(pc.net)}</b> · Pure <b>{fmt3(pc.pure)}</b>
                             {pc.diamondWeight > 0 && <> · Diamond wt <b>{fmt3(pc.diamondWeight)}</b> g</>}
+                            {pc.stone > 0 && <> · Stone wt <b>{fmt3(pc.stone)}</b> g</>}
                             <span className="text-gray-400"> (auto)</span>
                         </span>
                     </div>
@@ -966,8 +971,8 @@ export const ReceiveStock = () => {
                                     <tr>
                                         <th className="py-1 pr-2">#</th><th className="pr-2">Category</th><th className="pr-2">Item</th><th className="pr-2">Metal/KT</th>
                                         <th className="pr-2 text-right">Qty</th><th className="pr-2 text-right">Gross</th><th className="pr-2 text-right">Net</th>
-                                        <th className="pr-2 text-right">Pure</th><th className="pr-2 text-right">Dia ct</th><th className="pr-2">HUID</th>
-                                        <th className="pr-2">HSN</th><th className="pr-2">Website</th>
+                                        <th className="pr-2 text-right">Pure</th><th className="pr-2 text-right">Dia ct</th><th className="pr-2 text-right">Stone (g)</th>
+                                        <th className="pr-2">HUID</th><th className="pr-2">HSN</th><th className="pr-2">Website</th>
                                         <th className="pr-2 text-right">Amount</th><th></th>
                                     </tr>
                                 </thead>
@@ -987,6 +992,7 @@ export const ReceiveStock = () => {
                                                 <td className="pr-2 text-right">{fmt3(c.net)}</td>
                                                 <td className="pr-2 text-right">{fmt3(c.pure)}</td>
                                                 <td className="pr-2 text-right">{num(l.diamondCarat) > 0 ? fmt3(num(l.diamondCarat)) : "–"}</td>
+                                                <td className="pr-2 text-right">{c.stone > 0 ? fmt3(c.stone) : "–"}</td>
                                                 <td className="pr-2">{l.huid || "–"}</td>
                                                 <td className="pr-2">{l.hsnCode || "–"}</td>
                                                 <td className="pr-2">
@@ -1015,7 +1021,7 @@ export const ReceiveStock = () => {
                     <h2 className="text-sm font-semibold text-gray-700">Summary</h2>
                     <p className="text-sm">
                         Calculated: <b>{totals.pieces}</b> pcs · Gross <b>{fmt3(totals.gross)}</b> · Net <b>{fmt3(totals.net)}</b> · Pure <b>{fmt3(totals.pure)}</b> ·
-                        Dia <b>{fmt3(totals.carat)}</b> ct · Taxable <b>{money(totals.amount)}</b> · Tax <b>{money(totals.tax)}</b> · Invoice total <b>{money(totals.total)}</b>
+                        Dia <b>{fmt3(totals.carat)}</b> ct · Stone <b>{fmt3(totals.stone)}</b> g · Taxable <b>{money(totals.amount)}</b> · Tax <b>{money(totals.tax)}</b> · Invoice total <b>{money(totals.total)}</b>
                     </p>
                     {serverErrors.filter((e) => e.line === 0).map((e, i) => <p key={i} className="text-sm text-red-600">{e.message}</p>)}
                     {headerErrors.length > 0 && lines.length > 0 && (
@@ -1052,7 +1058,7 @@ export const ReceiveStock = () => {
                         <div className="text-sm space-y-1">
                             <div>Vendor: <b>{vendorName}</b> · Invoice <b>{header.supplierInvoiceNo}</b> ({header.supplierInvoiceDate})</div>
                             <div>Receiving shop: <b>{shopName}</b> · Received <b>{receivedIsPast ? header.receivedDate : "today"}</b></div>
-                            <div>{lines.length} line(s), {totals.pieces} piece(s) · Gross {fmt3(totals.gross)} · Net {fmt3(totals.net)} · Pure {fmt3(totals.pure)} · Dia {fmt3(totals.carat)} ct</div>
+                            <div>{lines.length} line(s), {totals.pieces} piece(s) · Gross {fmt3(totals.gross)} · Net {fmt3(totals.net)} · Pure {fmt3(totals.pure)} · Dia {fmt3(totals.carat)} ct · Stone {fmt3(totals.stone)} g</div>
                             <div>Taxable amount: <b>{money(totals.amount)}</b> · Tax (entered): <b>{money(totals.tax)}</b> · Invoice total: <b>{money(totals.total)}</b></div>
                             <div>Show on website: <b>{lines.filter((l) => l.showOnWebsite).length}</b> of {lines.length} line(s)</div>
                         </div>

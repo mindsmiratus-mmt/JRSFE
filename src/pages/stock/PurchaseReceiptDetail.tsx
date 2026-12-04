@@ -135,6 +135,8 @@ export const PurchaseReceiptDetail = () => {
                                 <Row label="Net (g)" stated={r.invoiceNetWeight == null ? "–" : w(r.invoiceNetWeight)} calc={w(r.calcNetWeight)} />
                                 <Row label="Pure (g)" stated="–" calc={w(r.calcPureWeight)} />
                                 <Row label="Diamond ct" stated={r.invoiceDiamondCarat == null ? "–" : w(r.invoiceDiamondCarat)} calc={w(r.calcDiamondCarat)} />
+                                {/* No stored receipt total for stone: the sum of the lines' saved stone weights (current stock rows). */}
+                                <Row label="Stone (g)" stated="–" calc={w(Number(r.lines.reduce((s, l) => s + l.stoneWeight, 0).toFixed(3)))} />
                                 <Row label="Amount (before tax)" stated="–" calc={money(r.calcAmount)} />
                             </tbody>
                         </table>
@@ -154,7 +156,7 @@ export const PurchaseReceiptDetail = () => {
                             <tr>
                                 <th className="py-1 pr-2">Tag</th><th className="pr-2">Category</th><th className="pr-2">Item</th><th className="pr-2">Metal/KT</th>
                                 <th className="pr-2 text-right">Qty</th><th className="pr-2 text-right">Gross</th><th className="pr-2 text-right">Net</th>
-                                <th className="pr-2 text-right">Pure</th><th className="pr-2 text-right">Dia ct</th><th className="pr-2">HUID</th>
+                                <th className="pr-2 text-right">Pure</th><th className="pr-2 text-right">Dia ct</th><th className="pr-2 text-right">Stone (g)</th><th className="pr-2">HUID</th>
                                 <th className="pr-2 text-right">Purchase</th><th className="pr-2 text-right">Tag price</th>
                                 <th className="pr-2">Status</th><th className="pr-2">Current shop</th>
                             </tr>
@@ -171,6 +173,7 @@ export const PurchaseReceiptDetail = () => {
                                     <td className="pr-2 text-right">{w(l.netWeight)}</td>
                                     <td className="pr-2 text-right">{w(l.pureWeight)}</td>
                                     <td className="pr-2 text-right">{l.diamondCarat > 0 ? w(l.diamondCarat) : "–"}</td>
+                                    <td className="pr-2 text-right">{l.stoneWeight > 0 ? w(l.stoneWeight) : "–"}</td>
                                     <td className="pr-2">{l.huid || "–"}</td>
                                     <td className="pr-2 text-right" title={`Rate ${l.purchaseGoldRate ?? 0} · making ${l.purchaseMakingCharge ?? 0} ${l.purchaseMakingChargeType ?? ""} · diamond ${l.purchaseDiamondRate ?? 0} ${l.purchaseDiamondRateUnit ?? ""} · stone ${l.purchaseStonePrice ?? 0}`}>
                                         {money(l.purchaseAmount)}
