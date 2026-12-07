@@ -19,7 +19,7 @@ interface Props {
   itemIdsOnBill: number[];
   adding: boolean;
   onAdd: (item: AddPosItemPayload, label: string) => Promise<boolean>;
-  /** Shown before the scan box on the same line (the Admin's bill date). */
+  /** Shown before the scan box on the same line (the bill date, for back-date roles). */
   prefix?: ReactNode;
 }
 

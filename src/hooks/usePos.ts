@@ -82,7 +82,7 @@ export interface PosCart {
   grandTotal: number;
   appliedCoupon?: unknown;
   appliedBillDiscount?: PosAppliedBillDiscount | null;
-  /** Back-dated bill (Admin): the bill date and the rate per rate id of that date. Null = today, live rates. */
+  /** Back-dated bill (BACK_DATE_ROLES): the bill date and the rate per rate id of that date. Null = today, live rates. */
   billDate?: PosBillDate | null;
   /** "Open in Counter POS": the unpaid order this bill replaces (cancelled by Complete Sale). Cleared when the bill is emptied. */
   reopenOrderId?: number | null;
@@ -189,7 +189,7 @@ export interface PosSaleRequest {
     /** Negative = change returned from cash. The counter POS never sends a positive adjustment. */
     adjustAmount: number;
   };
-  /** Back-dated bill only: the invoice number typed by the Admin (saved as typed). */
+  /** Back-dated bill only: the invoice number typed by the user (saved as typed). */
   invoiceNo?: string;
   /** Cash Customer bill only: the buyer's name (printed on the invoice). */
   buyerName?: string;
@@ -304,7 +304,7 @@ export const useRemovePosItem = () => {
   });
 };
 
-/** The existing Cart Edit Cost (Admin / Sales Manager / Sales). */
+/** The existing Cart Edit Cost (Admin / Store Manager / Manager / Sales Manager / Sales). */
 export const useEditPosItemCost = () => {
   const setCart = useSetCart();
   return useMutation({
@@ -337,7 +337,10 @@ export const useRemoveBillDiscount = () => {
   });
 };
 
-/** PUT Cart/{id}/bill-date — sets (date + rates) or clears (date null) the back-date of the bill; returns the repriced cart. Admin only. */
+/** Roles that may key in a back-dated bill, in any shop — same list as the API's BackDatedBill.AllowedRoles. */
+export const BACK_DATE_ROLES = ["Admin", "Store Manager", "Manager"];
+
+/** PUT Cart/{id}/bill-date — sets (date + rates) or clears (date null) the back-date of the bill; returns the repriced cart. BACK_DATE_ROLES. */
 export const useSetBillDate = () => {
   const setCart = useSetCart();
   return useMutation({
@@ -349,7 +352,7 @@ export const useSetBillDate = () => {
 
 /**
  * POST Cart/{id}/bill-date/day-rates — saves the rates of the bill's date as day rates for the bill's shop (24K → every
- * gold purity; typed rates as given) and reprices the bill. The current rates are not changed. Admin only.
+ * gold purity; typed rates as given) and reprices the bill. The current rates are not changed. BACK_DATE_ROLES.
  */
 export const useSaveDayRates = () => {
   const setCart = useSetCart();
@@ -360,7 +363,7 @@ export const useSaveDayRates = () => {
   });
 };
 
-/** GET Cart/{id}/bill-date/rates?date= — suggested rate of that date for every metal/diamond purity on the bill. Admin only. */
+/** GET Cart/{id}/bill-date/rates?date= — suggested rate of that date for every metal/diamond purity on the bill. BACK_DATE_ROLES. */
 export const fetchSuggestedRates = async (cartId: string, date: string): Promise<SuggestedRate[]> =>
   (await api.get<SuggestedRate[]>(`/Cart/${cartId}/bill-date/rates`, { params: { date } })).data;
 

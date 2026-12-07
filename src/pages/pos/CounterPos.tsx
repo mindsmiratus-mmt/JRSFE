@@ -31,6 +31,7 @@ import {
   type AddPosItemPayload,
   type PosCartItem,
   type PosSaleResult,
+  BACK_DATE_ROLES,
 } from "@/hooks/usePos";
 import { PosItemEntry, type PosItemEntryHandle } from "@/components/pos/PosItemEntry";
 import { PosCartTable } from "@/components/pos/PosCartTable";
@@ -76,8 +77,11 @@ export const CounterPos = () => {
         .join(",")}`,
     [cart?.billDate?.date, cart?.grandTotal, items]
   );
-  // Back-dated bill (Admin only): the bill date and rates are on the cart; the original invoice number is typed.
-  const isAdmin = (user as { userRoles?: { role?: { name?: string } }[] } | null)?.userRoles?.some((ur) => ur.role?.name === "Admin") ?? false;
+  // Back-dated bill (Admin, Store Manager, Manager — same list as the API's BackDatedBill.AllowedRoles, in any shop): the bill
+  // date and rates are on the cart; the original invoice number is typed. Moving the invoice counter stays Admin only.
+  const roleNames = (user as { userRoles?: { role?: { name?: string } }[] } | null)?.userRoles?.map((ur) => ur.role?.name ?? "") ?? [];
+  const isAdmin = roleNames.includes("Admin");
+  const canBackDate = roleNames.some((r) => BACK_DATE_ROLES.includes(r));
   const billDate = cart?.billDate ?? null;
   const missingRates = useMemo(() => (billDate ? requiredRateIds(items).filter((id) => !billDateRate(billDate, id)) : []), [billDate, items]);
   const [invoiceNo, setInvoiceNo] = useState("");
@@ -231,7 +235,7 @@ export const CounterPos = () => {
     !cart ? "Loading the bill…"
     : items.length === 0 ? "Add items to the bill."
     : !customer ? "Select the customer."
-    : billDate && !isAdmin ? "Only an Admin can complete a back-dated bill."
+    : billDate && !canBackDate ? "Only an Admin, Store Manager or Manager can complete a back-dated bill."
     : missingRates.length > 0 ? `Enter the ${missingRates.join(", ")} rate of ${formatDay(billDate!.date)} (yellow box above the items).`
     : billDate && !invoiceNo.trim() ? "Type the invoice number of the original bill."
     : billDate && invoiceNoError ? invoiceNoError
@@ -441,10 +445,10 @@ export const CounterPos = () => {
               onAdd={onAdd}
               disabled={sale.isPending}
               prefix={
-                isAdmin ? <PosBillDateInput cartId={session.cartId} billDate={billDate} items={items} disabled={sale.isPending} /> : undefined
+                canBackDate ? <PosBillDateInput cartId={session.cartId} billDate={billDate} items={items} disabled={sale.isPending} /> : undefined
               }
             />
-            {billDate && <PosBillDateRates cartId={session.cartId} billDate={billDate} items={items} disabled={sale.isPending || !isAdmin} />}
+            {billDate && <PosBillDateRates cartId={session.cartId} billDate={billDate} items={items} disabled={sale.isPending || !canBackDate} />}
             {cartQuery.isLoading ? (
               <div className="p-6 text-center text-gray-500">
                 <Loader2 className="animate-spin inline mr-2" /> Loading the bill…

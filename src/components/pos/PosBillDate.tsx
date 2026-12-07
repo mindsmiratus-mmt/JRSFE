@@ -43,7 +43,7 @@ const summarize = (suggestions: SuggestedRate[]) => {
 };
 
 /**
- * Bill date (Admin only), shown just before the scanner: today by default. An earlier date (up to 3 months back) makes
+ * Bill date (Admin / Store Manager / Manager), shown just before the scanner: today by default. An earlier date (up to 3 months back) makes
  * this a back-dated bill priced with the rates of that date — pre-filled from rate history or the last invoice.
  */
 export const PosBillDateInput = ({ cartId, billDate, items, disabled }: Props) => {
@@ -78,7 +78,7 @@ export const PosBillDateInput = ({ cartId, billDate, items, disabled }: Props) =
       className={`flex h-11 items-stretch rounded-md border overflow-hidden shrink-0 focus-within:ring-2 focus-within:ring-[#9fd3c7]/50 ${
         backDated ? "border-amber-400 bg-amber-50" : "border-gray-300 bg-white"
       }`}
-      title="Bill date (Admin): pick an earlier date, up to 3 months back, to key in an old bill"
+      title="Bill date: pick an earlier date, up to 3 months back, to key in an old bill"
     >
       <span className={`flex items-center px-2.5 border-r ${backDated ? "bg-amber-100 text-amber-800 border-amber-300" : "bg-gray-100 text-gray-600 border-gray-300"}`}>
         {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <CalendarDays className="h-4 w-4" />}
@@ -99,7 +99,7 @@ export const PosBillDateInput = ({ cartId, billDate, items, disabled }: Props) =
 
 /**
  * Back-dated bill banner + the rate of that date for each metal/diamond purity on the bill. A purity added later is
- * filled in from rate history / the last invoice when possible; the Admin can correct any rate and Update.
+ * filled in from rate history / the last invoice when possible; the user can correct any rate and Update.
  */
 export const PosBillDateRates = ({ cartId, billDate, items, disabled }: Props) => {
   const setBillDate = useSetBillDate();
@@ -132,7 +132,7 @@ export const PosBillDateRates = ({ cartId, billDate, items, disabled }: Props) =
         const useful = suggestions.filter((x) => x.rate && todo.some((id) => id.toUpperCase() === x.currentRateId.toUpperCase()));
         if (useful.length > 0) await setBillDate.mutateAsync({ cartId, date: day, rates: mergeSuggestions(billDate.rates, useful) });
       } catch {
-        // The Admin types the rate instead.
+        // The user types the rate instead.
       }
     })();
     return () => {
