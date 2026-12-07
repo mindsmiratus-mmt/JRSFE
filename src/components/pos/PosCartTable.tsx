@@ -19,7 +19,7 @@ interface Props {
 const TYPES = ["FIXED", "%"];
 const typeOptions = (current: string) => (current && !TYPES.includes(current) ? [...TYPES, current] : TYPES);
 
-/** Bill lines. Admin / Sales Manager may edit a line's making charge and discounts (the existing Cart Edit Cost). */
+/** Bill lines. Admin / Sales Manager / Sales may edit a line's making charge and discounts (the existing Cart Edit Cost). */
 export const PosCartTable = ({ cartId, items, canEditCost, removingId, onRemove, disabled }: Props) => {
   const [editing, setEditing] = useState<PosCartItem | null>(null);
   const [form, setForm] = useState<EditCostPayload | null>(null);

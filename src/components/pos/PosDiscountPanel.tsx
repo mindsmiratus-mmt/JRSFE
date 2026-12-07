@@ -42,7 +42,7 @@ const MODES: { mode: BillDiscountMode; label: string; input: string; hint: strin
 /**
  * Discount section: Extra Discount ₹ or Customer Agreed Amount ₹ → Preview → Apply, and Remove. The server places the
  * discount only on making charge left after the items' own making discounts (never metal value, MRP items or GST),
- * through each line's existing making-discount override. Admin and Sales Manager only.
+ * through each line's existing making-discount override. Admin, Sales Manager and Sales (server decides: canApply).
  */
 export const PosDiscountPanel = ({ cartId, cartVersion, state, hasItems, disabled }: Props) => {
   const [mode, setMode] = useState<BillDiscountMode>("Extra");
@@ -125,7 +125,7 @@ export const PosDiscountPanel = ({ cartId, cartVersion, state, hasItems, disable
         <div className="flex items-start gap-2 rounded-md bg-gray-50 border p-2 text-sm text-gray-600">
           <Lock className="h-4 w-4 mt-0.5 shrink-0" />
           <span>
-            Extra Discount and Customer Agreed Amount can be applied only by <b>Admin</b> or <b>Sales Manager</b>. Your account does not have
+            Extra Discount and Customer Agreed Amount can be applied only by <b>Admin</b>, <b>Sales Manager</b> or <b>Sales</b>. Your account does not have
             either role — ask a manager to apply the discount.
           </span>
         </div>

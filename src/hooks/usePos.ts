@@ -84,6 +84,9 @@ export interface PosCart {
   appliedBillDiscount?: PosAppliedBillDiscount | null;
   /** Back-dated bill (Admin): the bill date and the rate per rate id of that date. Null = today, live rates. */
   billDate?: PosBillDate | null;
+  /** "Open in Counter POS": the unpaid order this bill replaces (cancelled by Complete Sale). Cleared when the bill is emptied. */
+  reopenOrderId?: number | null;
+  reopenOrderNo?: string | null;
 }
 
 export interface PosBillDate {
@@ -188,6 +191,8 @@ export interface PosSaleRequest {
   };
   /** Back-dated bill only: the invoice number typed by the Admin (saved as typed). */
   invoiceNo?: string;
+  /** Cash Customer bill only: the buyer's name (printed on the invoice). */
+  buyerName?: string;
 }
 
 export interface PosSaleResult {
@@ -299,7 +304,7 @@ export const useRemovePosItem = () => {
   });
 };
 
-/** The existing Cart Edit Cost (Admin / Sales Manager). */
+/** The existing Cart Edit Cost (Admin / Sales Manager / Sales). */
 export const useEditPosItemCost = () => {
   const setCart = useSetCart();
   return useMutation({
@@ -483,3 +488,74 @@ export const inr = (v: number | null | undefined, digits = 2) =>
   `₹${n(v).toLocaleString("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 
 export const signedInr = (v: number) => (v > 0 ? `+ ${inr(v)}` : v < 0 ? `− ${inr(-v)}` : inr(0));
+
+// ================================
+// Invoice number counter ({ShopCode}-{n}, one per shop and financial year)
+// ================================
+
+export interface InvoiceCounterView {
+  shopId: number;
+  shopCode: string;
+  financialYear: string;
+  lastNumber: number;
+  nextNumber: number;
+  /** Shown before saving; the number is given out only when the sale is saved. */
+  nextInvoiceNo: string;
+  updatedAt?: string | null;
+  updatedBy?: string | null;
+  note?: string | null;
+}
+
+export interface InvoiceNoCheck {
+  available: boolean;
+  message?: string | null;
+  /** First free number after the bills of that day (numbers the counter has passed only). */
+  suggestion?: string | null;
+}
+
+export const invoiceCounterKey = (shopId: number | null | undefined) => ["pos-invoice-counter", shopId ?? 0] as const;
+
+/** GET InvoiceCounter/{shopId} — the next automatic invoice number (nothing is reserved). */
+export const useInvoiceCounter = (shopId: number | null | undefined) =>
+  useQuery<InvoiceCounterView>({
+    queryKey: invoiceCounterKey(shopId),
+    queryFn: async () => (await api.get<InvoiceCounterView>(`/InvoiceCounter/${shopId}`)).data,
+    enabled: !!shopId,
+    refetchOnWindowFocus: true,
+    refetchInterval: 60_000,
+  });
+
+/** GET InvoiceCounter/{shopId}/check — whether a typed number can be saved on a bill of that date (yyyy-MM-dd). */
+export const checkInvoiceNo = async (shopId: number, invoiceNo: string, date: string): Promise<InvoiceNoCheck> =>
+  (await api.get<InvoiceNoCheck>(`/InvoiceCounter/${shopId}/check`, { params: { invoiceNo, date } })).data;
+
+/** PUT InvoiceCounter/{shopId} — Admin: move the counter forward (never back). */
+export const useSetInvoiceCounter = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { shopId: number; nextNumber: number; reason: string }) =>
+      (await api.put<InvoiceCounterView>(`/InvoiceCounter/${v.shopId}`, { nextNumber: v.nextNumber, reason: v.reason })).data,
+    onSuccess: (data, v) => qc.setQueryData(invoiceCounterKey(v.shopId), data),
+  });
+};
+
+// ================================
+// Open an unpaid (PendingPayment) order in the Counter POS
+// ================================
+
+export interface ReopenInPosResult {
+  orderId: number;
+  orderNo: string;
+  orderDate: string;
+  /** yyyy-MM-dd when the order is from an earlier day (the bill is back-dated to it). */
+  billDate?: string | null;
+  customer?: { id: number; name: string; phone: string } | null;
+  added: number;
+  notAdded: { itemId: number; tagNumber: string; itemName: string; reason: string }[];
+  notes: string[];
+}
+
+/** POST Order/{id}/reopen-in-pos — the order's pieces are added to this (empty) POS bill; the order is cancelled only by Complete Sale. */
+export const reopenOrderInPos = async (orderId: number, cartId: string): Promise<ReopenInPosResult> =>
+  (await api.post<ReopenInPosResult>(`/Order/${orderId}/reopen-in-pos`, { cartId })).data;
+

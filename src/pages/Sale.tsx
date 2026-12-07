@@ -16,6 +16,7 @@ import {
   Loader2,
   FileSignature,
   Receipt,
+  ScanBarcode,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { CommonTable } from "@/components/ui/table";
@@ -343,6 +344,9 @@ export const Sale = () => {
     return !!order.invoiceId;
   };
 
+  // Unpaid sale order (old Sale screen checkout): can be rebuilt as a Counter POS bill (cancelled only when that sale is completed).
+  const canOpenInPos = (order: { isAdvanceOrder?: boolean; status?: string; invoiceId?: number | null }) => !order.isAdvanceOrder && order.status === "PendingPayment" && !order.invoiceId;
+
   const handlePayClick = (order: any) => {
     if (order.isAdvanceOrder && order.status === "PendingPayment") {
       navigate(`/admin/sale/advance/${order.id}`);
@@ -458,7 +462,7 @@ export const Sale = () => {
 
           {hasCreate && (
             <Button
-              onClick={() => navigate("/admin/sale/new")}
+              onClick={() => navigate("/admin/pos")}
               className="bg-green-600 hover:bg-green-700 text-white"
             >
               <Plus className="w-5 h-5 mr-2" />
@@ -836,6 +840,13 @@ export const Sale = () => {
                         {r.isAdvanceOrder ? "Pay Balance" : "Pay Now"}
                       </Button>
                       )}
+                      {canOpenInPos(r) && (
+                        <Button size="sm" variant="outline" className="h-8" title="Rebuild this order as a Counter POS bill (the order is cancelled only when that sale is completed)"
+                          onClick={() => navigate(`/admin/pos?reopen=${r.id}`)}>
+                          <ScanBarcode className="w-4 h-4 mr-2" />
+                          Open in Counter POS
+                        </Button>
+                      )}
                       <Button
                         variant="outline"
                         size="icon"
@@ -1134,6 +1145,13 @@ export const Sale = () => {
                           <CreditCard className="w-4 h-4 mr-2" />
                           {order.isAdvanceOrder ? "Pay Balance" : "Pay"}
                         </Button>
+                        )}
+                        {canOpenInPos(order) && (
+                          <Button size="sm" variant="outline" className="shadow-sm h-9" title="Rebuild this order as a Counter POS bill (the order is cancelled only when that sale is completed)"
+                            onClick={() => navigate(`/admin/pos?reopen=${order.id}`)}>
+                            <ScanBarcode className="w-4 h-4 mr-2" />
+                            Open in POS
+                          </Button>
                         )}
                         
                         <Button

@@ -59,7 +59,8 @@ export const SaleItemwiseReport = () => {
   const isLoading = isPaginatedLoading || isAllLoading;
 
   const filteredInvoices = useMemo(() => {
-    const rawList = allInvoices || (paginatedData as any)?.data || [];
+    // A cancelled bill is not a sale (Admin Cancel bill, §13.10).
+    const rawList = (allInvoices || (paginatedData as any)?.data || []).filter((inv: any) => (inv.status ?? "").toLowerCase() !== "cancelled");
     return rawList.filter((inv: Invoice) => {
       if (fromDate && new Date(inv.invoiceDate) < new Date(fromDate)) return false;
       if (toDate && new Date(inv.invoiceDate) > new Date(toDate + "T23:59:59")) return false;

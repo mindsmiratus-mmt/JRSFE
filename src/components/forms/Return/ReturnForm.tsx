@@ -624,11 +624,13 @@ const ItemEditDialog = ({
 };
 
 interface ReturnFormProps {
+  /** Opened from Counter POS "Find bill": the invoice to return from. */
+  initialInvoiceId?: number | null;
   onCancel: () => void;
 }
 
-export const ReturnForm = ({ onCancel }: ReturnFormProps) => {
-  const [selectedInvoiceId, setSelectedInvoiceId] = useState<number | null>(null);
+export const ReturnForm = ({ onCancel, initialInvoiceId = null }: ReturnFormProps) => {
+  const [selectedInvoiceId, setSelectedInvoiceId] = useState<number | null>(initialInvoiceId);
 
   const { data: allInvoices, isLoading: isInvoiceListLoading } = useAllInvoice();
   const { data: invoice,  isError } = useInvoice(selectedInvoiceId);

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, FileText, Loader2, Plus, RefreshCw, ScanBarcode, X } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
+import { AlertTriangle, CheckCircle2, FileText, Loader2, Plus, RefreshCw, ScanBarcode, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { toast } from "@/components/ui/toast";
@@ -15,6 +17,10 @@ import {
   inr,
   requiredRateIds,
   roundOffFor,
+  invoiceCounterKey,
+  posCartKey,
+  reopenOrderInPos,
+  type ReopenInPosResult,
   useAddPosItem,
   useBillDiscountState,
   useClosePosSession,
@@ -33,40 +39,18 @@ import { PosDiscountPanel } from "@/components/pos/PosDiscountPanel";
 import { PosBillSummary } from "@/components/pos/PosBillSummary";
 import { PosPaymentPanel } from "@/components/pos/PosPaymentPanel";
 import { PosCompletePanel } from "@/components/pos/PosCompletePanel";
-import { checkPayments, newPaymentRow, type PaymentRow } from "@/components/pos/posPayments";
+import { checkPayments, isCashCustomer, newPaymentRow, type PaymentRow } from "@/components/pos/posPayments";
 import { PosAdvanceDialog } from "@/components/pos/PosAdvanceDialog";
 import { PosBillDateInput, PosBillDateRates } from "@/components/pos/PosBillDate";
+import { PosInvoiceNo } from "@/components/pos/PosInvoiceNo";
+import { openPdf, preparingTab } from "@/components/pos/posPdf";
 
 /** Advance order placed: the screen shows the receipt / New Sale box. */
 type Done = { kind: "advance"; orderId: number; customer: string };
 
 /** The sale just completed: its invoice opens in a new tab and the POS goes straight to a fresh bill with this strip on top. */
-type LastSale = { result: PosSaleResult; customer: string };
+type LastSale = { result: PosSaleResult; customer: string; shownNo: string | null };
 
-/**
- * Opens a PDF in a new tab. The tab is opened synchronously (inside the click) so pop-up blockers allow it, then
- * pointed at the PDF once it has loaded. Returns false (and closes the tab) when the PDF could not be loaded.
- */
-const openPdf = async (load: () => Promise<Blob>, preOpened?: Window | null): Promise<boolean> => {
-  const win = preOpened ?? window.open("", "_blank");
-  try {
-    const blob = await load();
-    const url = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
-    if (win && !win.closed) win.location.href = url;
-    else window.open(url, "_blank");
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    return true;
-  } catch {
-    win?.close();
-    return false;
-  }
-};
-
-const preparingTab = () => {
-  const win = window.open("", "_blank");
-  if (win) win.document.write("<p style='font-family:sans-serif;padding:2rem'>Completing the sale and preparing the invoice…</p>");
-  return win;
-};
 
 /**
  * Counter POS — scanner-first sale screen: scan/search items → cart → customer → discount → bill summary → payment →
@@ -97,6 +81,10 @@ export const CounterPos = () => {
   const billDate = cart?.billDate ?? null;
   const missingRates = useMemo(() => (billDate ? requiredRateIds(items).filter((id) => !billDateRate(billDate, id)) : []), [billDate, items]);
   const [invoiceNo, setInvoiceNo] = useState("");
+  // Cash Customer bill: optional buyer name (cleared with the customer).
+  const [buyerName, setBuyerName] = useState("");
+  const [invoiceNoError, setInvoiceNoError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
   const discountState = useBillDiscountState(cartId, cartVersion);
 
   const [customer, setCustomer] = useState<PosCustomer | null>(null);
@@ -154,8 +142,46 @@ export const CounterPos = () => {
   // Reward is limited to the customer's balance: cleared whenever the customer changes.
   const changeCustomer = (c: PosCustomer | null) => {
     setCustomer(c);
+    setBuyerName("");
     setRewardUsed("");
   };
+
+  // "Open in Counter POS" from Sales History (?reopen={orderId}): once this bill is loaded and empty, the unpaid order's
+  // pieces are added here (the order is cancelled only when this bill is completed). Runs once per order id (the ref survives StrictMode re-runs).
+  const [searchParams, setSearchParams] = useSearchParams();
+  const reopenId = Number(searchParams.get("reopen")) || null;
+  const reopenStarted = useRef<number | null>(null);
+  // Shown while the ?reopen parameter is there (it is removed once the server answered).
+  const reopening = !!reopenId;
+  const [reopenInfo, setReopenInfo] = useState<ReopenInPosResult | null>(null);
+  useEffect(() => {
+    if (!reopenId || !cartId || !cart || reopenStarted.current === reopenId) return;
+    reopenStarted.current = reopenId;
+    const clearParam = () =>
+      setSearchParams((p) => {
+        const next = new URLSearchParams(p);
+        next.delete("reopen");
+        return next;
+      }, { replace: true });
+    if (items.length > 0) {
+      toast.error("This POS bill already has items. Complete or clear it, then open the order again from Sales History.");
+      clearParam();
+      return;
+    }
+    reopenOrderInPos(reopenId, cartId)
+      .then((r) => {
+        setReopenInfo(r);
+        if (r.customer) changeCustomer({ id: r.customer.id, name: r.customer.name, phone: r.customer.phone });
+        if (r.notAdded.length > 0) toast.warning(`Order ${r.orderNo} opened; ${r.notAdded.length} piece(s) could not be added.`);
+        else toast.success(`Order ${r.orderNo} opened in the POS. Take the payment and Complete Sale.`);
+      })
+      .catch((err) => toast.error(getApiErrorMessage(err, "The order could not be opened in the POS.")))
+      .finally(() => {
+        clearParam();
+        queryClient.invalidateQueries({ queryKey: posCartKey(cartId) });
+        queryClient.invalidateQueries({ queryKey: ["pos-bill-discount"] });
+      });
+  }, [reopenId, cartId, cart, items.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const billTotal = Number((cart?.grandTotal ?? 0).toFixed(2));
   const rewardBalance = wallet.data?.rewardBalance ?? 0;
@@ -208,6 +234,7 @@ export const CounterPos = () => {
     : billDate && !isAdmin ? "Only an Admin can complete a back-dated bill."
     : missingRates.length > 0 ? `Enter the ${missingRates.join(", ")} rate of ${formatDay(billDate!.date)} (yellow box above the items).`
     : billDate && !invoiceNo.trim() ? "Type the invoice number of the original bill."
+    : billDate && invoiceNoError ? invoiceNoError
     : null;
   const canComplete = !blockedReason && !cartQuery.isFetching && !addItem.isPending && !removeItem.isPending;
   const payCheck = useMemo(() => checkPayments(rows, netPayable, returnBalance), [rows, netPayable, returnBalance]);
@@ -220,6 +247,8 @@ export const CounterPos = () => {
       return;
     }
     const tab = preparingTab();
+    // The number shown before saving; another counter may take it first (the sale then gets the next one).
+    const shownNo = billDate ? null : queryClient.getQueryData<{ nextInvoiceNo?: string }>(invoiceCounterKey(selectedShop?.id))?.nextInvoiceNo ?? null;
     try {
       const result = await sale.mutateAsync({
         cartId,
@@ -228,9 +257,11 @@ export const CounterPos = () => {
         expectedGrandTotal: billTotal,
         paymentDetail: { payments: check.entries, exchangeItems: [], adjustAmount: check.change > 0 ? -check.change : 0 },
         invoiceNo: billDate ? invoiceNo.trim() : undefined,
+        buyerName: isCashCustomer(customer.name) && buyerName.trim() ? buyerName.trim() : undefined,
       });
       // Straight to a fresh bill; the strip on top keeps the change to return and a Reprint button.
-      setLastSale({ result, customer: customer.name });
+      setLastSale({ result, customer: isCashCustomer(customer.name) && buyerName.trim() ? `${buyerName.trim()} (Cash Customer)` : customer.name, shownNo });
+      queryClient.invalidateQueries({ queryKey: invoiceCounterKey(selectedShop?.id) });
       newSale();
       const opened = await openPdf(() => fetchInvoicePdf(result.invoiceId), tab);
       if (!opened) toast.warning(`Sale ${result.invoiceNo} is saved, but the invoice PDF could not be opened. Use "Reprint" to try again.`);
@@ -255,9 +286,12 @@ export const CounterPos = () => {
   const newSale = () => {
     setDone(null);
     setCustomer(null);
+    setBuyerName("");
     setRewardUsed("");
     setRows([newPaymentRow()]);
     setInvoiceNo("");
+    setInvoiceNoError(null);
+    setReopenInfo(null);
     lastAutoNet.current = null;
     setSession(null);
     begin();
@@ -272,9 +306,11 @@ export const CounterPos = () => {
       fullWidth
       rightActions={
         session && !done ? (
-          <Button variant="outline" size="sm" onClick={() => cartQuery.refetch()} disabled={cartQuery.isFetching}>
-            <RefreshCw className={cartQuery.isFetching ? "animate-spin" : ""} /> Refresh rates
-          </Button>
+          <div className="flex gap-2">
+            <Button variant="outline" size="sm" onClick={() => cartQuery.refetch()} disabled={cartQuery.isFetching}>
+              <RefreshCw className={cartQuery.isFetching ? "animate-spin" : ""} /> Refresh rates
+            </Button>
+          </div>
         ) : undefined
       }
     />
@@ -319,12 +355,47 @@ export const CounterPos = () => {
   return (
     <div className="min-h-full bg-gray-50">
       {header}
+      {reopening && (
+        <div className="mx-3 md:mx-4 mt-3 rounded-lg border bg-white px-3 py-2 text-sm flex items-center gap-2">
+          <Loader2 className="h-4 w-4 animate-spin" /> Opening order #{reopenId} in this bill…
+        </div>
+      )}
+      {!reopenInfo && cart?.reopenOrderNo && items.length > 0 && (
+        <div className="mx-3 md:mx-4 mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          This bill replaces unpaid order <b>{cart.reopenOrderNo}</b>. The order is cancelled when you Complete Sale; clear the bill to leave it as it is.
+        </div>
+      )}
+      {reopenInfo && (
+        <div className="mx-3 md:mx-4 mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm space-y-1">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="text-amber-900">
+              Order <b>{reopenInfo.orderNo}</b> ({formatDay(reopenInfo.orderDate)}) opened here — it stays unpaid until you Complete Sale ·{" "}
+              {reopenInfo.added} piece(s) added{reopenInfo.billDate ? ` · billed on ${formatDay(reopenInfo.billDate)} with its booked rates` : ""}
+            </span>
+            <button type="button" className="ml-auto text-gray-500 hover:text-gray-800" onClick={() => setReopenInfo(null)} aria-label="Close">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          {reopenInfo.notAdded.map((p) => (
+            <div key={`${p.itemId}-${p.tagNumber}`} className="flex items-start gap-2 text-red-800">
+              <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
+              <span>Not added: <b>{p.itemName}</b> ({p.tagNumber}) — {p.reason}</span>
+            </div>
+          ))}
+          {reopenInfo.notes.map((n) => (
+            <div key={n} className="text-amber-800">{n}</div>
+          ))}
+        </div>
+      )}
       {lastSale && (
         <div className="mx-3 md:mx-4 mt-3 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm flex flex-wrap items-center gap-x-4 gap-y-1">
           <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
           <span className="text-emerald-900">
             Last sale <b>{lastSale.result.invoiceNo}</b> · {lastSale.customer} · Net Payable <b>{inr(lastSale.result.netPayable, 0)}</b>
           </span>
+          {lastSale.shownNo && lastSale.shownNo !== lastSale.result.invoiceNo && (
+            <span className="text-amber-800">Saved as {lastSale.result.invoiceNo} ({lastSale.shownNo} was taken by another bill first)</span>
+          )}
           {lastSale.result.changeAmount > 0 && (
             <span className="text-blue-700 font-semibold text-base">Return change {inr(lastSale.result.changeAmount)}</span>
           )}
@@ -415,7 +486,8 @@ export const CounterPos = () => {
           </div>
 
           <div className="space-y-3 xl:sticky xl:top-3 xl:self-start xl:max-h-[calc(100vh-1.5rem)] xl:overflow-y-auto">
-            <PosCustomerPanel customer={customer} onChange={changeCustomer} disabled={sale.isPending} />
+            <PosCustomerPanel customer={customer} onChange={changeCustomer} disabled={sale.isPending}
+              buyerName={buyerName} onBuyerNameChange={setBuyerName} />
             <PosDiscountPanel
               cartId={session.cartId}
               cartVersion={cartVersion}
@@ -432,7 +504,16 @@ export const CounterPos = () => {
               completing={sale.isPending}
               onComplete={completeSale}
               onAdvance={() => setAdvanceOpen(true)}
-              backDated={billDate ? { label: formatDay(billDate.date), invoiceNo, setInvoiceNo } : null}
+              backDated={!!billDate}
+              invoiceNo={
+                <PosInvoiceNo
+                  shopId={selectedShop.id}
+                  isAdmin={isAdmin}
+                  disabled={sale.isPending}
+                  backDated={billDate ? { date: billDate.date, label: formatDay(billDate.date), invoiceNo, setInvoiceNo } : null}
+                  onTypedError={setInvoiceNoError}
+                />
+              }
             />
 
           </div>

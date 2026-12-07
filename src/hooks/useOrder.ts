@@ -29,6 +29,8 @@ export interface PaymentDetail {
   payments: Payment[];
   exchangeItems?: ExchangeItem[];
   adjustAmount?: number;
+  /** Required by the server when the unpaid part (adjustAmount > 0) is more than the ₹1 round-off. */
+  writeOffReason?: string;
 }
 
 export interface FinalizePaymentPayload {

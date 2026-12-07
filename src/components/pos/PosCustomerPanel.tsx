@@ -8,6 +8,7 @@ import { getApiErrorMessage } from "@/utils/formInput";
 import api from "@/lib/axios";
 import { useCreateCustomer, useCustomers, type Customer, type PaginatedResponse } from "@/hooks/useCustomer";
 import { useWalletByCustomerId } from "@/hooks/useWallet";
+import { isCashCustomer } from "./posPayments";
 import { inr } from "@/hooks/usePos";
 
 const httpStatus = (err: unknown) => (err as { response?: { status?: number } } | null)?.response?.status;
@@ -22,6 +23,9 @@ interface Props {
   customer: PosCustomer | null;
   onChange: (c: PosCustomer | null) => void;
   disabled?: boolean;
+  /** Cash Customer bill: optional buyer name (printed on the invoice). */
+  buyerName: string;
+  onBuyerNameChange: (v: string) => void;
 }
 
 const useDebounced = (value: string, ms: number) => {
@@ -34,7 +38,7 @@ const useDebounced = (value: string, ms: number) => {
 };
 
 /** Customer for the bill: search by name / mobile (server side), quick add, or Cash Customer for an anonymous sale. */
-export const PosCustomerPanel = ({ customer, onChange, disabled }: Props) => {
+export const PosCustomerPanel = ({ customer, onChange, disabled, buyerName, onBuyerNameChange }: Props) => {
   const qc = useQueryClient();
   const [query, setQuery] = useState("");
   const keyword = useDebounced(query.trim(), 300);
@@ -120,6 +124,13 @@ export const PosCustomerPanel = ({ customer, onChange, disabled }: Props) => {
             {(w.returnBalance ?? 0) > 0 && <span>Return balance: {inr(w.returnBalance)}</span>}
           </div>
         )}
+        {isCashCustomer(customer.name) && (
+          <label className="mt-2 block">
+            <span className="text-xs text-gray-600">Buyer name (optional — printed on the bill)</span>
+            <Input className="mt-1" placeholder="e.g. Ramesh Kumar" maxLength={100} value={buyerName} disabled={disabled}
+              onChange={(e) => onBuyerNameChange(e.target.value)} />
+          </label>
+        )}
       </div>
     );
   }
@@ -129,10 +140,10 @@ export const PosCustomerPanel = ({ customer, onChange, disabled }: Props) => {
       <div className="flex items-center justify-between">
         <h3 className="font-semibold text-gray-800">Customer</h3>
         <div className="flex gap-1">
-          <Button size="sm" variant="ghost" disabled={disabled || findingCash} onClick={pickCashCustomer}>
-            {findingCash && <Loader2 className="animate-spin" />} Cash Customer
+          <Button size="sm" variant="outline" className="bg-white" disabled={disabled || findingCash} onClick={pickCashCustomer}>
+            {findingCash ? <Loader2 className="animate-spin" /> : <UserRound />} Cash Customer
           </Button>
-          <Button size="sm" variant="ghost" disabled={disabled} onClick={() => setAdding((a) => !a)}>
+          <Button size="sm" variant="outline" className="bg-white" disabled={disabled} onClick={() => setAdding((a) => !a)}>
             <UserPlus /> New
           </Button>
         </div>

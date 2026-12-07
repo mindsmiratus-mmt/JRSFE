@@ -67,7 +67,8 @@ export const SaleReport = () => {
 
   // Filter raw invoice items based on user criteria
   const filteredInvoices = useMemo(() => {
-    const rawList = allInvoices || (paginatedData as any)?.data || [];
+    // A cancelled bill is not a sale (Admin Cancel bill, §13.10).
+    const rawList = (allInvoices || (paginatedData as any)?.data || []).filter((inv: any) => (inv.status ?? "").toLowerCase() !== "cancelled");
     return rawList.filter((inv: Invoice) => {
       // Date filter
       if (fromDate && new Date(inv.invoiceDate) < new Date(fromDate)) return false;

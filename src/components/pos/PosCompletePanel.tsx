@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { CalendarClock, CheckCircle2, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { inr } from "@/hooks/usePos";
@@ -13,13 +14,16 @@ interface Props {
   onComplete: () => void;
   onAdvance: () => void;
   disabled?: boolean;
-  /** Back-dated bill: the original invoice number is typed here (saved as typed) and Advance Order is not offered. */
-  backDated?: { label: string; invoiceNo: string; setInvoiceNo: (v: string) => void } | null;
+  /** Back-dated bill: Advance Order is not offered. */
+  backDated?: boolean;
+  /** The invoice number box (next automatic number, or the typed number of a back-dated bill). */
+  invoiceNo?: ReactNode;
 }
 
 /** Complete Sale / Advance Order, kept directly under the Bill Summary so the total and the button are always together. */
-export const PosCompletePanel = ({ netPayable, check, canComplete, blockedReason, completing, onComplete, onAdvance, disabled, backDated }: Props) => {
-  const ready = canComplete && !check.error && check.remaining === 0 && check.entries.length > 0;
+export const PosCompletePanel = ({ netPayable, check, canComplete, blockedReason, completing, onComplete, onAdvance, disabled, backDated, invoiceNo }: Props) => {
+  // Net Payable ₹0 (reward covers the whole bill): nothing to collect, so no payment row is needed.
+  const ready = canComplete && !check.error && check.remaining === 0 && (check.entries.length > 0 || netPayable === 0);
   const message =
     check.error ??
     blockedReason ??
@@ -27,23 +31,7 @@ export const PosCompletePanel = ({ netPayable, check, canComplete, blockedReason
 
   return (
     <div className="bg-white rounded-lg border shadow-sm p-3 space-y-2 text-sm">
-      {backDated && (
-        <label className="block space-y-1">
-          <span className="text-amber-900 font-medium">Invoice No. (original bill) *</span>
-          <div className="flex h-10 items-stretch rounded-md border border-amber-400 bg-white overflow-hidden focus-within:ring-2 focus-within:ring-[#9fd3c7]/50">
-            <span className="flex items-center px-2.5 bg-amber-100 text-amber-900 text-xs border-r border-amber-300 whitespace-nowrap">{backDated.label}</span>
-            <input
-              className="min-w-0 flex-1 px-3 font-medium outline-none disabled:opacity-50"
-              placeholder="e.g. GAL-1042"
-              maxLength={50}
-              value={backDated.invoiceNo}
-              disabled={disabled || completing}
-              onChange={(e) => backDated.setInvoiceNo(e.target.value)}
-              aria-label="Invoice number of the back-dated bill"
-            />
-          </div>
-        </label>
-      )}
+      {invoiceNo}
       {check.change > 0 && !check.error && (
         <div className="flex justify-between text-blue-700">
           <span>Change to return (cash)</span>

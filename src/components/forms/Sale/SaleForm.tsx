@@ -356,6 +356,7 @@ export const SaleForm = ({ onCancel, editOrderId }: SaleFormProps) => {
   const [isScannerOpen, setIsScannerOpen] = useState(false);
 
   const [adjustAmount, setAdjustAmount] = useState<string>("0");
+  const [writeOffReason, setWriteOffReason] = useState<string>("");
 
   const [orderPlaced, setOrderPlaced] = useState<boolean>(isEditMode);
   const [placedOrderId, setPlacedOrderId] = useState<number | null>(parsedEditOrderId);
@@ -1114,12 +1115,23 @@ export const SaleForm = ({ onCancel, editOrderId }: SaleFormProps) => {
       return;
     }
 
+    // An unpaid part above the ₹1 round-off is a write-off: the server needs a reason (limits: 1% of the bill, ₹1,000).
+    const reason = writeOffReason.trim();
+    if (finalAdjustment > 1 && !reason) {
+      toast.error(
+        `₹${finalAdjustment.toFixed(2)} is not collected. Collect the full amount, or type the reason for the write-off ` +
+          `(at most 1% of the bill, ₹1,000). For a price agreed with the customer, use "Open in Counter POS" → Agreed Amount.`
+      );
+      return;
+    }
+
     setPendingPaymentPayload({
       walletRedeemAmount: Number(walletRedeem || 0),
       paymentDetail: {
         payments: formattedPayments,
         exchangeItems: [],
         adjustAmount: Number(finalAdjustment.toFixed(2)),
+        ...(finalAdjustment > 1 ? { writeOffReason: reason } : {}),
       },
     });
 
@@ -2240,6 +2252,23 @@ export const SaleForm = ({ onCancel, editOrderId }: SaleFormProps) => {
                     }}
                   />
                 </div>
+              </div>
+            )}
+            {currentTotalPaid < currentTotalExpected - 1 && (
+              <div className="mt-3 space-y-1">
+                <Label className="text-xs font-semibold text-yellow-800 block">
+                  Write-off reason (amount not collected; max 1% of the bill, ₹1,000)
+                </Label>
+                <Input
+                  className="h-10 bg-white border-yellow-300"
+                  maxLength={200}
+                  placeholder="e.g. customer paid round amount, approved by owner"
+                  value={writeOffReason}
+                  onChange={(e) => setWriteOffReason(e.target.value)}
+                />
+                <p className="text-xs text-gray-500">
+                  For a price agreed with the customer (discount with GST recalculated), use "Open in Counter POS" in Sales History instead.
+                </p>
               </div>
             )}
 

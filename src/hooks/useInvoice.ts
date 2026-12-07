@@ -130,6 +130,8 @@ export interface Invoice {
     id: number;
     invoiceNo: string;
     invoiceDate: string; // ISO string
+    /** Cash Customer bill only: the name the buyer gave. */
+    buyerName?: string | null;
     /** Counter POS back-dated bill (Admin): invoiceDate is the bill date, invoiceNo was typed; enteredAt/By = when keyed in. */
     isBackDated?: boolean;
     enteredAt?: string | null;
@@ -327,6 +329,38 @@ export const useDeleteInvoice = () => {
         mutationFn: async (id) => {
             await api.delete(`/Invoice/${id}`);
         },
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['invoices'] });
+        },
+    });
+};
+
+/** Result of POST Invoice/{id}/cancel (Admin; bill of the current month only). */
+export interface InvoiceCancelResult {
+    invoiceId: number;
+    invoiceNo: string;
+    returnBalanceCredited: number;
+    rewardGivenBack: number;
+    rewardTakenBack: number;
+    piecesBack: number;
+}
+
+/** A cancelled bill (kept with its number; not a sale). */
+export const isCancelledBill = (status?: string | null) => (status ?? "").toLowerCase() === "cancelled";
+
+/** Owner rule: only a bill of the current calendar month may be cancelled (GST of earlier months is filed). */
+export const isInCancelWindow = (invoiceDate?: string | null) => {
+    if (!invoiceDate) return false;
+    const d = new Date(invoiceDate);
+    const now = new Date();
+    return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+};
+
+// POST Invoice/{id}/cancel — Admin only.
+export const useCancelInvoice = () => {
+    const queryClient = useQueryClient();
+    return useMutation<InvoiceCancelResult, unknown, { id: number; reason: string }>({
+        mutationFn: async ({ id, reason }) => (await api.post<InvoiceCancelResult>(`/Invoice/${id}/cancel`, { reason })).data,
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['invoices'] });
         },

@@ -27,6 +27,9 @@ export const newPaymentRow = (method = 0, amount = ""): PaymentRow => ({
 
 export const paise = (v: number) => Math.round(v * 100);
 
+/** The shared record for anonymous sales (same rule as the server: CustomerIdentity.IsCashCustomer). */
+export const isCashCustomer = (name?: string | null) => (name ?? "").trim().toLowerCase() === "cash customer";
+
 export interface PaymentCheck {
   received: number;
   remaining: number;

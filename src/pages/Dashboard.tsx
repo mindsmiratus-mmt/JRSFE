@@ -392,7 +392,8 @@ export const Dashboard = () => {
   // ─── 18 Cards Calculations ──────────────────────────────────────────────────
   
   // 1. Invoices
-  const invoicesList = useMemo(() => invoicesData?.data ?? [], [invoicesData]);
+  // A cancelled bill is not a sale (Admin Cancel bill).
+  const invoicesList = useMemo(() => (invoicesData?.data ?? []).filter((inv) => (inv.status ?? "").toLowerCase() !== "cancelled"), [invoicesData]);
 
   const totalBillsCount = useMemo(() => invoicesList.length, [invoicesList]);
   const totalSaleAmount = useMemo(() => {

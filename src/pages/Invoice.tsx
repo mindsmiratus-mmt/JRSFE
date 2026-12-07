@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
-import { Plus, FileText, Printer, Loader2, LayoutGrid, Table as TableIcon, Trash2 } from "lucide-react";
+import { Plus, FileText, Printer, Loader2, LayoutGrid, Table as TableIcon, Trash2, XCircle } from "lucide-react";
 import { format } from "date-fns";
 import { useNavigate } from "react-router-dom";
 import { cn } from "@/lib/utils";
@@ -15,7 +15,10 @@ import {
   useInvoices,
   useDeleteInvoice,
   useInvoicePdf,
+  isCancelledBill,
+  isInCancelWindow,
 } from "@/hooks/useInvoice";
+import { CancelBillDialog } from "@/components/invoice/CancelBillDialog";
 import { useAuth } from "@/contexts/AuthContext";
 import { getModulePermissions } from "@/utils/permission";
 import Barcode from "react-barcode";
@@ -45,6 +48,34 @@ export const Invoice = () => {
   const { permissions, user, selectedShop } = useAuth();
   
   const { hasRead, hasCreate, hasUpdate, hasDelete } = getModulePermissions(permissions, user, 'Invoice');
+  // Cancel bill: Admin only, bill of this month only (owner rule 2026-12-07); the server checks both again.
+  const isAdmin = (user as { userRoles?: { role?: { name?: string } }[] } | null)?.userRoles?.some((ur) => ur.role?.name === "Admin") ?? false;
+  const [cancelBill, setCancelBill] = useState<{ id: number; invoiceNo: string; totalAmount?: number; customerName?: string } | null>(null);
+  type CancelRow = { id: number; invoiceNo: string; status?: string; invoiceDate?: string; totalAmount?: number; buyerName?: string | null; customer?: { name?: string } | null };
+  const canCancel = (r: CancelRow) => isAdmin && !isCancelledBill(r.status) && isInCancelWindow(r.invoiceDate);
+  const openCancel = (r: CancelRow) =>
+    setCancelBill({ id: r.id, invoiceNo: r.invoiceNo, totalAmount: r.totalAmount, customerName: r.buyerName ? `${r.buyerName} (Cash)` : r.customer?.name });
+  const statusClass = (status?: string) =>
+    isCancelledBill(status) ? "bg-gray-200 text-gray-700 border-gray-300 line-through"
+    : status === "PAID" ? "bg-green-100 text-green-800 border-green-200"
+    : status === "PARTIAL" ? "bg-yellow-100 text-yellow-800 border-yellow-200"
+    : "bg-red-100 text-red-800 border-red-200";
+  const cancelButton = (r: CancelRow, withLabel: boolean) =>
+    canCancel(r) ? (
+      <Button
+        variant="outline"
+        size={withLabel ? "sm" : "icon"}
+        className={cn("shrink-0 text-red-600 hover:text-red-700 hover:bg-red-50 border-red-200", withLabel ? "h-8" : "h-8 w-8")}
+        onClick={(e) => {
+          e.stopPropagation();
+          openCancel(r);
+        }}
+        title="Cancel this bill (this month only): pieces back in stock, money to the customer's Return Balance"
+      >
+        <XCircle className={cn("w-4 h-4", withLabel && "mr-1.5")} />
+        {withLabel && "Cancel bill"}
+      </Button>
+    ) : null;
 
   const isBefore = (a: string | null, b: string | null) => {
     if (!a || !b) return false;
@@ -298,6 +329,7 @@ export const Invoice = () => {
                             </div>
                           )}
                         </div>
+                        <div className="flex flex-col gap-1.5">
                         <Button
                           variant="outline"
                           size="icon"
@@ -315,6 +347,8 @@ export const Invoice = () => {
                             <Printer className="w-4 h-4" />
                           )}
                         </Button>
+                        {cancelButton(r, false)}
+                        </div>
                       </div>
                     ),
                   },
@@ -333,8 +367,8 @@ export const Invoice = () => {
                     label: "Customer",
                     render: (r: any) => (
                       <div className="min-w-[150px]">
-                        <div className="font-medium text-gray-900 line-clamp-1" title={r.customer?.name}>{r.customer?.name || "Unknown"}</div>
-                        <div className="text-xs text-gray-500 mt-0.5">{r.customer?.phone || "—"}</div>
+                        <div className="font-medium text-gray-900 line-clamp-1" title={r.buyerName ? `${r.buyerName} (Cash Customer)` : r.customer?.name}>{r.buyerName ? `${r.buyerName} (Cash)` : r.customer?.name || "Unknown"}</div>
+                        <div className="text-xs text-gray-500 mt-0.5">{r.buyerName ? "Cash Customer" : r.customer?.phone || "—"}</div>
                       </div>
                     ),
                   },
@@ -361,11 +395,7 @@ export const Invoice = () => {
                     label: "Status",
                     render: (r: any) => (
                       <span
-                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wider uppercase whitespace-nowrap ${
-                            r.status === "PAID" ? "bg-green-100 text-green-800 border border-green-200"
-                          : r.status === "PARTIAL" ? "bg-yellow-100 text-yellow-800 border border-yellow-200"
-                          : "bg-red-100 text-red-800 border border-red-200"
-                        }`}
+                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wider uppercase whitespace-nowrap border ${statusClass(r.status)}`}
                       >
                         {r.status || "—"}
                       </span>
@@ -425,10 +455,7 @@ export const Invoice = () => {
                                   )}
                               </div>
                               <div className="flex items-center gap-2 shrink-0">
-                                <span className={`px-2 py-1 rounded text-[10px] font-bold tracking-wider uppercase border
-                                    ${r.status === "PAID" ? "bg-green-100 text-green-800 border-green-200" 
-                                    : r.status === "PARTIAL" ? "bg-yellow-100 text-yellow-800 border-yellow-200" 
-                                    : "bg-red-100 text-red-800 border-red-200"}`}
+                                <span className={`px-2 py-1 rounded text-[10px] font-bold tracking-wider uppercase border ${statusClass(r.status)}`}
                                 >
                                     {r.status || "—"}
                                 </span>
@@ -472,13 +499,14 @@ export const Invoice = () => {
                                   {isPdfLoading ? <Loader2 className="w-4 h-4 animate-spin mr-1.5" /> : <Printer className="w-4 h-4 mr-1.5" />}
                                   Print
                               </Button>
+                              {cancelButton(r, true)}
                           </div>
 
                           {/* Customer Details */}
                           <div className="mb-4">
                               <div className="text-[10px] text-gray-400 font-medium uppercase tracking-wider mb-0.5">Customer</div>
-                              <div className="font-semibold text-gray-900 line-clamp-1" title={r.customer?.name}>{r.customer?.name || "Unknown"}</div>
-                              <div className="text-xs text-gray-500 mt-0.5">{r.customer?.phone || "—"}</div>
+                              <div className="font-semibold text-gray-900 line-clamp-1" title={r.buyerName ? `${r.buyerName} (Cash Customer)` : r.customer?.name}>{r.buyerName ? `${r.buyerName} (Cash)` : r.customer?.name || "Unknown"}</div>
+                              <div className="text-xs text-gray-500 mt-0.5">{r.buyerName ? "Cash Customer" : r.customer?.phone || "—"}</div>
                           </div>
 
                           {/* Financials */}
@@ -536,6 +564,8 @@ export const Invoice = () => {
               )}
           </div>
       )}
+
+      <CancelBillDialog bill={cancelBill} onClose={() => setCancelBill(null)} />
 
       {/* Delete Confirmation */}
       <ConfirmDialog

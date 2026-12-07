@@ -1,4 +1,4 @@
- import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ReturnForm } from "./ReturnForm"; 
@@ -6,6 +6,9 @@ import { PageHeader } from "@/components/ui/PageHeader";
 
 export const ReturnFormPage = () => {
     const navigate = useNavigate();
+    // Counter POS "Find bill" → Return: ?invoiceId= preselects the invoice.
+    const [params] = useSearchParams();
+    const initialInvoiceId = Number(params.get("invoiceId")) || null;
 
     const handleCancel = () => {
         // Navigates back to the list view we created earlier
@@ -31,7 +34,7 @@ export const ReturnFormPage = () => {
                   Passing only onCancel. 
                   Removed editOrderId since Returns won't have an edit mode for now.
                 */}
-                <ReturnForm onCancel={handleCancel} />
+                <ReturnForm onCancel={handleCancel} initialInvoiceId={initialInvoiceId} />
             </div>
         </div>
     );

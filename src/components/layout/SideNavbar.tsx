@@ -34,6 +34,7 @@ import {
   BarChart3,
   Mail,
   PackagePlus,
+  Hash,
 } from 'lucide-react';
 
 interface SubMenuItem {
@@ -73,6 +74,7 @@ const menuItems: MenuItem[] = [
       { name: 'Category', path: '/admin/category', module: 'Category', icon: Layers },
       { name: 'Current Rate', path: '/admin/currentrate', module: 'Current Rate', icon: TrendingUp },
       { name: 'Shop', path: '/admin/shop', module: 'Shop', icon: Store },
+      { name: 'Invoice Counter', path: '/admin/invoice-counter', module: 'Invoice Counter', icon: Hash },
       { name: 'Vendor', path: '/admin/vendor', module: 'Vendor', icon: Truck },
       { name: 'Email Templates', path: '/admin/email-templates', module: 'Email Templates', icon: Mail },
       { name: 'Delivery Partners', path: '/admin/delivery-partners', module: 'Delivery Partners', icon: PackageCheck },
