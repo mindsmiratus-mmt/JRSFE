@@ -228,6 +228,8 @@ const computeLine = (l: LineDraft, rates: Map<string, CurrentRate>): Computed =>
     // Stock → New rules: gross at least 0.001 (MRP excepted), stone weight not above gross.
     if (!isMrp(l.pricingModel) && gross < 0.001) errors.push("Gross weight");
     if (stone > gross) errors.push("Stone weight cannot be more than gross");
+    // Without a stone the weight counts as 0 (and is saved as 0): tell the operator instead of dropping it.
+    if (!l.stoneName && roundWeightInput(l.stoneWeight) > 0) errors.push("Pick the stone for the stone weight");
     if ((carat > 0 || l.metal === "Diamond") && !l.dPurityId) errors.push("Diamond purity");
     if (isMrp(l.pricingModel)) {
         if (l.isBulkItem) errors.push("An MRP item cannot be bulk");
