@@ -29,20 +29,20 @@ const MODES: { mode: BillDiscountMode; label: string; input: string; hint: strin
     mode: "Extra",
     label: "Extra Discount",
     input: "Extra Discount (₹)",
-    hint: "Discount on making charges, before GST. Shared across the eligible items in proportion to their making charge.",
+    hint: "Discount before GST. Taken from making charge first; only beyond that, up to 10% of the metal value (also for items with no making charge).",
   },
   {
     mode: "AgreedAmount",
     label: "Customer Agreed Amount",
     input: "Customer Agreed Amount (₹)",
-    hint: "The whole-rupee amount the customer will pay. The extra making discount needed (GST included) is worked out for you.",
+    hint: "The whole-rupee amount the customer will pay. The discount needed (GST included) is worked out for you: making charge first, then up to 10% of the metal value.",
   },
 ];
 
 /**
  * Discount section: Extra Discount ₹ or Customer Agreed Amount ₹ → Preview → Apply, and Remove. The server places the
- * discount only on making charge left after the items' own making discounts (never metal value, MRP items or GST),
- * through each line's existing making-discount override. Admin, Store Manager, Manager, Sales Manager and Sales (server decides: canApply).
+ * discount on making charge left after the items' own making discounts first, and only beyond that on up to 10% of each
+ * item's metal value (never diamond, stone, MRP items or GST), through each line's existing making-discount override. Admin, Store Manager, Manager, Sales Manager and Sales (server decides: canApply).
  */
 export const PosDiscountPanel = ({ cartId, cartVersion, state, hasItems, disabled }: Props) => {
   const [mode, setMode] = useState<BillDiscountMode>("Extra");
@@ -117,7 +117,7 @@ export const PosDiscountPanel = ({ cartId, cartVersion, state, hasItems, disable
           <BadgePercent className="h-4 w-4" /> Discount
         </h3>
         {state && hasItems && (
-          <span className="text-xs text-gray-500">Making charge left to discount: {inr(state.maxExtraDiscount)}</span>
+          <span className="text-xs text-gray-500">Most discount possible: {inr(state.maxExtraDiscount)}</span>
         )}
       </div>
 
@@ -205,7 +205,13 @@ export const PosDiscountPanel = ({ cartId, cartVersion, state, hasItems, disable
             </div>
           ) : (
             <div className="space-y-1">
-              <Row label="Extra making discount" value={`− ${inr(preview.extraDiscount)}`} strong />
+              <Row label="Extra discount" value={`− ${inr(preview.extraDiscount)}`} strong />
+              {(preview.metalDiscount ?? 0) > 0 && (
+                <Row
+                  label="Split"
+                  value={`making ${inr(preview.extraDiscount - (preview.metalDiscount ?? 0))} + metal ${inr(preview.metalDiscount)}`}
+                />
+              )}
               <Row label="GST" value={`${inr(preview.gstBefore)} → ${inr(preview.gstAfter)}`} />
               <Row label="Bill Total" value={`${inr(preview.billTotalBefore)} → ${inr(preview.billTotalAfter)}`} />
               <Row label="Round Off" value={signedInr(preview.roundOff)} />
@@ -220,7 +226,10 @@ export const PosDiscountPanel = ({ cartId, cartVersion, state, hasItems, disable
                         <tr key={l.cartItemId}>
                           <td className="pr-2 font-mono">{l.tagNumber}</td>
                           <td className="pr-2 text-right">making {inr(l.makingCharge)}</td>
-                          <td className="pr-2 text-right">discount {inr(l.makingDiscountBefore)} → {inr(l.makingDiscountAfter)}</td>
+                          <td className="pr-2 text-right">
+                            discount {inr(l.makingDiscountBefore)} → {inr(l.makingDiscountAfter)}
+                            {(l.metalDiscount ?? 0) > 0 && <span className="text-amber-700"> (metal {inr(l.metalDiscount)})</span>}
+                          </td>
                           <td className="text-right">{inr(l.totalBefore)} → {inr(l.totalAfter)}</td>
                         </tr>
                       ))}

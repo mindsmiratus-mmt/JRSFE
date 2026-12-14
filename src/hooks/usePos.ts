@@ -137,6 +137,8 @@ export interface BillDiscountLineResult {
   gstAfter: number;
   totalBefore: number;
   totalAfter: number;
+  /** Part of extraDiscount taken from metal value (0 when the making charge covered it). */
+  metalDiscount?: number;
 }
 
 export interface BillDiscountPreview {
@@ -146,7 +148,11 @@ export interface BillDiscountPreview {
   error: string;
   message?: string | null;
   extraDiscount: number;
+  /** Part of extraDiscount taken from metal value: only beyond the bill's making charge, up to 10% of metal value. */
+  metalDiscount?: number;
   maxExtraDiscount: number;
+  maxMakingDiscount?: number;
+  maxMetalDiscount?: number;
   billTotalBefore: number;
   gstBefore: number;
   netPayableBefore: number;
