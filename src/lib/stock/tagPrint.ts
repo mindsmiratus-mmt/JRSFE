@@ -75,23 +75,41 @@ window.onload = function () { window.focus(); window.print(); };
 };
 
 /**
- * Prints the tags of the given items: one print job, one tag per page, each page exactly the label size.
- * Call it straight from the click handler (the print window is opened before any await, so pop-up blockers allow it).
+ * Opens the (empty) print window. Call it synchronously inside a click or key handler, before any await: pop-up
+ * blockers allow a window only while the user's action is being handled. Fill it later with printTagsInWindow, or
+ * close it if there is nothing to print. Returns null when the browser blocked it.
  */
-export const printTags = async (itemIds: number[]): Promise<TagPrintResult> => {
-    if (itemIds.length === 0) return { printed: 0, failed: 0, blocked: false };
+export const openTagPrintWindow = (): Window | null => {
     const win = window.open("", "_blank");
-    if (!win) return { printed: 0, failed: itemIds.length, blocked: true };
-    win.document.write('<p style="font:14px sans-serif;padding:16px">Loading tags…</p>');
+    win?.document.write('<p style="font:14px sans-serif;padding:16px">Loading tags…</p>');
+    return win;
+};
 
+/** Prints the tags of the given items into a window from openTagPrintWindow (closed when no tag could be loaded). */
+export const printTagsInWindow = async (win: Window, itemIds: number[]): Promise<TagPrintResult> => {
+    if (itemIds.length === 0) {
+        win.close();
+        return { printed: 0, failed: 0, blocked: false };
+    }
     const [settings, images] = await Promise.all([getSettings(), fetchTagImages(itemIds)]);
     const ok = images.filter((u): u is string => u != null);
-    if (ok.length === 0) {
-        win.close();
+    if (ok.length === 0 || win.closed) {
+        if (!win.closed) win.close();
         return { printed: 0, failed: itemIds.length, blocked: false };
     }
     win.document.open();
     win.document.write(pageHtml(ok, settings));
     win.document.close();
     return { printed: ok.length, failed: itemIds.length - ok.length, blocked: false };
+};
+
+/**
+ * Prints the tags of the given items: one print job, one tag per page, each page exactly the label size.
+ * Call it straight from the click handler (the print window is opened before any await, so pop-up blockers allow it).
+ */
+export const printTags = async (itemIds: number[]): Promise<TagPrintResult> => {
+    if (itemIds.length === 0) return { printed: 0, failed: 0, blocked: false };
+    const win = openTagPrintWindow();
+    if (!win) return { printed: 0, failed: itemIds.length, blocked: true };
+    return printTagsInWindow(win, itemIds);
 };

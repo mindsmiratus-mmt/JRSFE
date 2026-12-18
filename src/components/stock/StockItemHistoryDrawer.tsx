@@ -9,23 +9,31 @@ const staffVerb: Record<StockHistoryEntry["type"], string> = {
   StockAdded: "Received by",
   TransferredOut: "Sent by",
   TransferredIn: "Received by",
+  IssuedOut: "Dispatched by",
+  ReturnedIn: "Received by",
   Sold: "Sold by",
   Returned: "Received by",
+  Restocked: "Approved by",
   StockAdjusted: "By",
   Cancelled: "By",
+  Other: "By",
 };
 
-/** Shop, other shop (transfers), reference, quantity, party and staff: only what is known, nothing invented. */
+/** Shop, other shop (transfers), reference, quantity, weight, party, availability and staff: only what is known, nothing invented. */
 function entryFacts(e: StockHistoryEntry, isBulk: boolean): string[] {
   const shops = e.otherShopName
     ? e.type === "TransferredIn" ? `${e.shopName ?? "—"} ← ${e.otherShopName}` : `${e.shopName ?? "—"} → ${e.otherShopName}`
     : e.shopName;
   const qty = e.quantity != null && (isBulk || e.quantity !== 1) ? `${e.quantity} pcs` : null;
-  const party = e.partyName ? `${e.type === "StockAdded" ? "Supplier" : "Customer"}: ${e.partyName}` : null;
+  const weight = e.grossWeight != null && e.grossWeight > 0 ? `${e.grossWeight.toFixed(3)} g` : null;
+  // The server says who the party is (Supplier, Customer…); older APIs did not, so fall back to the old rule.
+  const partyLabel = e.partyLabel ?? (e.type === "StockAdded" ? "Supplier" : "Customer");
+  const party = e.partyName ? `${partyLabel}: ${e.partyName}` : null;
+  const after = e.availabilityAfter ? `Status after: ${e.availabilityAfter}` : null;
   const staff = e.recordedBy && e.recordedBy !== UNRECORDED_STAFF
     ? `${staffVerb[e.type] ?? "By"} ${e.recordedBy}`
     : `Staff: ${UNRECORDED_STAFF}`;
-  return [shops, e.documentNo, qty, party, e.note, staff].filter((x): x is string => !!x);
+  return [shops, e.documentNo, qty, weight, party, e.note, after, staff].filter((x): x is string => !!x);
 }
 
 function OriginBadge({ origin }: { origin: StockHistoryEntry["origin"] }) {
@@ -50,10 +58,14 @@ const entryDot: Record<StockHistoryEntry["type"], string> = {
   StockAdded: "bg-emerald-500",
   TransferredOut: "bg-blue-500",
   TransferredIn: "bg-blue-500",
+  IssuedOut: "bg-violet-500",
+  ReturnedIn: "bg-sky-500",
   Sold: "bg-red-500",
   Returned: "bg-amber-500",
+  Restocked: "bg-emerald-500",
   StockAdjusted: "bg-gray-500",
   Cancelled: "bg-gray-400",
+  Other: "bg-gray-300",
 };
 
 /**

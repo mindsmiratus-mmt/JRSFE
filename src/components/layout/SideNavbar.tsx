@@ -35,6 +35,7 @@ import {
   Mail,
   PackagePlus,
   Hash,
+  ClipboardCheck,
 } from 'lucide-react';
 
 interface SubMenuItem {
@@ -92,6 +93,8 @@ const menuItems: MenuItem[] = [
       { name: 'Sale Approval', path: '/admin/sale-item-availability', module: SALE_APPROVAL_MODULE, icon: CheckCircle2 },
       { name: 'Stock Available', path: '/admin/stock-available', module: 'Stock Available', icon: CheckCircle2 },
       // { name: 'Stock Movement', path: '/admin/stock-movement', module: 'Stock Movement', icon: ArrowLeftRight },
+      // Challans IN / OUT + the common register (transfers listed read-only). Same module as Stock Transfer (P1a).
+      { name: 'Challans', path: '/admin/challan', module: 'Stock Transfer', icon: ClipboardCheck },
       { name: 'Stock Transfer', path: '/admin/stock-transfer', module: 'Stock Transfer', icon: ArrowLeftRight },
       { name: 'Stock Transfer Approval', path: '/admin/stock-transfer-approve', module: 'Stock Transfer', icon: CheckCircle2 },  
       { name: 'Stock Transfer Receive', path: '/admin/stock-transfer-receive', module: 'Stock Transfer', icon: CheckCircle2 },  

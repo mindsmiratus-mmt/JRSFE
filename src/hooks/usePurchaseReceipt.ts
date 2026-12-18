@@ -98,7 +98,11 @@ export interface PurchaseReceiptListItem {
     pendingCount: number;
     approvedCount: number;
     hasDifference: boolean;
+    /** "Open" (still being received item by item) or "Completed". */
+    receiptStatus: ReceiptStatus;
 }
+
+export type ReceiptStatus = "Open" | "Completed";
 
 export interface PurchaseReceiptDetailLine {
     stockEntryId: string;
@@ -128,10 +132,28 @@ export interface PurchaseReceiptDetailLine {
     status: string;
     currentShopId: number;
     currentShopName: string | null;
+    // The rest of the entered values (to load a line of an open receipt back into the entry panel).
+    dPurityId: string | null;
+    clarity: string | null;
+    color: string | null;
+    cut: string | null;
+    shape: string | null;
+    stoneName: string | null;
+    stonePrice: number | null;
+    saleMakingCharge: number | null;
+    saleMakingChargeType: string | null;
+    saleDiscountOnMaking: number | null;
+    saleDiscountType: string | null;
+    brand: string | null;
+    hsnCode: string | null;
+    remarks: string | null;
+    showOnWebsite: boolean;
+    updateDate: string | null;
 }
 
 export interface PurchaseReceiptDetail {
     id: number;
+    receiptStatus: ReceiptStatus;
     receiptNo: string;
     vendorId: number;
     vendorName: string | null;
@@ -213,7 +235,7 @@ export const usePurchaseReceipt = (id: number | null) =>
     });
 
 export const usePurchaseReceiptInvoiceCheck = (vendorId: number | null, invoiceNo: string) =>
-    useQuery<{ exists: boolean; receiptId: number | null; receiptNo: string | null }>({
+    useQuery<{ exists: boolean; receiptId: number | null; receiptNo: string | null; receiptStatus: ReceiptStatus | null }>({
         queryKey: ["purchaseReceiptInvoiceCheck", vendorId, invoiceNo.trim()],
         queryFn: async () => {
             const { data } = await api.get("/PurchaseReceipt/invoice-check", {
@@ -225,5 +247,105 @@ export const usePurchaseReceiptInvoiceCheck = (vendorId: number | null, invoiceN
         staleTime: 10_000,
     });
 
+// ── Open receipt: received item by item; each item is saved with its tag at once (JRS docs §0.12) ─────────────
+
+export interface OpenPurchaseReceiptRequest {
+    clientRequestId: string;
+    vendorId: number;
+    shopId: number;
+    supplierInvoiceNo: string;
+    supplierInvoiceDate: string;
+    /** yyyy-MM-dd of an older receipt entered late; omit for today. */
+    receivedDate?: string;
+    remarks?: string;
+}
+
+export interface PurchaseReceiptLineSaveResult {
+    receiptId: number;
+    receiptNo: string;
+    /** The same Add click (line key) had already been saved. */
+    alreadySaved: boolean;
+    line: PurchaseReceiptDetailLine;
+}
+
+const useReceiptInvalidation = () => {
+    const queryClient = useQueryClient();
+    return (receiptId: number) => {
+        queryClient.invalidateQueries({ queryKey: ["purchaseReceipt", receiptId] });
+        queryClient.invalidateQueries({ queryKey: ["purchaseReceipts"] });
+    };
+};
+
+export const useOpenPurchaseReceipt = () => {
+    const queryClient = useQueryClient();
+    return useMutation<PurchaseReceiptDetail, unknown, OpenPurchaseReceiptRequest>({
+        mutationFn: async (payload) => (await api.post<PurchaseReceiptDetail>("/PurchaseReceipt/open", payload)).data,
+        onSuccess: (detail) => {
+            queryClient.setQueryData(["purchaseReceipt", detail.id], detail);
+            queryClient.invalidateQueries({ queryKey: ["purchaseReceipts"] });
+        },
+    });
+};
+
+export const useUpdatePurchaseReceiptHeader = () => {
+    const invalidate = useReceiptInvalidation();
+    return useMutation<PurchaseReceiptDetail, unknown, { receiptId: number; supplierInvoiceNo: string; supplierInvoiceDate: string; remarks?: string }>({
+        mutationFn: async ({ receiptId, ...body }) => (await api.put<PurchaseReceiptDetail>(`/PurchaseReceipt/${receiptId}/header`, body)).data,
+        onSuccess: (d) => invalidate(d.id),
+    });
+};
+
+export const useAddPurchaseReceiptLine = () => {
+    const queryClient = useQueryClient();
+    const invalidate = useReceiptInvalidation();
+    return useMutation<PurchaseReceiptLineSaveResult, unknown, { receiptId: number; lineKey: string; line: PurchaseReceiptLineRequest }>({
+        mutationFn: async ({ receiptId, lineKey, line }) =>
+            (await api.post<PurchaseReceiptLineSaveResult>(`/PurchaseReceipt/${receiptId}/lines`, { ...line, lineKey })).data,
+        onSuccess: (r) => {
+            invalidate(r.receiptId);
+            queryClient.invalidateQueries({ queryKey: ["stock-items"] });
+        },
+    });
+};
+
+export const useUpdatePurchaseReceiptLine = () => {
+    const invalidate = useReceiptInvalidation();
+    return useMutation<PurchaseReceiptLineSaveResult, unknown, { receiptId: number; stockEntryId: string; line: PurchaseReceiptLineRequest }>({
+        mutationFn: async ({ receiptId, stockEntryId, line }) =>
+            (await api.put<PurchaseReceiptLineSaveResult>(`/PurchaseReceipt/${receiptId}/lines/${stockEntryId}`, line)).data,
+        onSuccess: (r) => invalidate(r.receiptId),
+    });
+};
+
+export const useDeletePurchaseReceiptLine = () => {
+    const invalidate = useReceiptInvalidation();
+    return useMutation<unknown, unknown, { receiptId: number; stockEntryId: string }>({
+        mutationFn: async ({ receiptId, stockEntryId }) => (await api.delete(`/PurchaseReceipt/${receiptId}/lines/${stockEntryId}`)).data,
+        onSuccess: (_d, v) => invalidate(v.receiptId),
+    });
+};
+
+export const useCompletePurchaseReceipt = () => {
+    const queryClient = useQueryClient();
+    const invalidate = useReceiptInvalidation();
+    return useMutation<PurchaseReceiptSaveResult, unknown, { receiptId: number; invoiceTaxAmount?: number | null; differenceReason?: string; remarks?: string }>({
+        mutationFn: async ({ receiptId, ...body }) =>
+            (await api.post<PurchaseReceiptSaveResult>(`/PurchaseReceipt/${receiptId}/complete`, body)).data,
+        onSuccess: (r) => {
+            invalidate(r.id);
+            // The items are now Available for sale.
+            queryClient.invalidateQueries({ queryKey: ["stockNotInAvailability"] });
+        },
+    });
+};
+
+export const useDiscardPurchaseReceipt = () => {
+    const invalidate = useReceiptInvalidation();
+    return useMutation<unknown, unknown, number>({
+        mutationFn: async (receiptId) => (await api.delete(`/PurchaseReceipt/${receiptId}`)).data,
+        onSuccess: (_d, id) => invalidate(id),
+    });
+};
+
 /** Tag printing moved to the shared helper (one print job, exact label size); re-exported for the receipt pages. */
-export { printTags } from "@/lib/stock/tagPrint";
+export { printTags, openTagPrintWindow, printTagsInWindow } from "@/lib/stock/tagPrint";

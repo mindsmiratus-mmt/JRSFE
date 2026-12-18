@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState,useMemo } from "react";
+import React, { useEffect, useRef, useState,useMemo } from "react";
 import { useParams } from "react-router-dom";
 import { useForm, useFieldArray } from "react-hook-form";
 import { useAuth } from "@/contexts/AuthContext";
@@ -837,13 +837,16 @@ export function OldMetalPurchaseTab({ customerId }: { customerId: number }) {
   }
 }, [grossWeight, purityPercent, setValue]);
 
-  // UPDATE: Calculate Total Cost formatted to 3 decimal places
+  // Total value: suggested as gross × rate only until staff type their own; the typed value is saved unchanged (P1a).
+  const totalEdited = useRef(false);
   useEffect(() => {
+    if (totalEdited.current) return;
     const calculatedCost = (Number(grossWeight) || 0) * (Number(rate) || 0);
     setValue("totalCost", parseFloat(calculatedCost.toFixed(3)), { shouldValidate: true });
   }, [grossWeight, rate, setValue]);
 
   const onSubmit = (values: OldMetalPurchaseFormValues) => {
+    totalEdited.current = false;   // next purchase starts with the suggestion again
     const cleanValues = {
       ...values,
       grossWeight: values.grossWeight || 0,
@@ -1059,10 +1062,10 @@ export function OldMetalPurchaseTab({ customerId }: { customerId: number }) {
                     </div>
 
                     <div>
-                      <label className={labelClass}>Rate (per gram)</label>
+                      <label className={labelClass}>Rate (per gram, optional)</label>
                       <input 
                         type="number" step="0.01" 
-                        {...register("rate", { required: "Required", valueAsNumber: true, min: { value: 0.01, message: "Must be > 0" } })} 
+                        {...register("rate", { setValueAs: (v) => (v === "" || v == null ? 0 : Number(v)), min: { value: 0, message: "Cannot be negative" } })} 
                         className={inputClass} 
                       />
                       <div className="flex justify-between items-start mt-0.5">
@@ -1097,7 +1100,8 @@ export function OldMetalPurchaseTab({ customerId }: { customerId: number }) {
                     <div className="md:col-span-2">
                       <label className={labelClass}>Total Cost</label>
                       {/* UPDATE: step="0.001" applied here to match the 3 decimals rule */}
-                      <input type="number" step="0.001" {...register("totalCost", { valueAsNumber: true })} className={`${inputClass} bg-gray-50`} />
+                      <input type="number" step="0.001" {...register("totalCost", { valueAsNumber: true, required: "Enter the total value", min: { value: 0.001, message: "Must be > 0" }, onChange: () => { totalEdited.current = true; } })} className={inputClass} />
+                      {errors.totalCost && <p className="text-xs text-red-500 mt-1">{errors.totalCost.message}</p>}
                     </div>
                   </div>
 

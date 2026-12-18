@@ -351,7 +351,8 @@ export type StockHistoryOrigin = 'Recorded' | 'FromDocuments';
 export const UNRECORDED_STAFF = 'Not recorded (historical)';
 
 export interface StockHistoryEntry {
-    type: 'StockAdded' | 'TransferredOut' | 'TransferredIn' | 'Sold' | 'Returned' | 'StockAdjusted' | 'Cancelled';
+    /** Restocked = a pending return approved and put back in stock; Other = a recorded step this app version does not know (title shows the raw type). */
+    type: 'StockAdded' | 'TransferredOut' | 'TransferredIn' | 'IssuedOut' | 'ReturnedIn' | 'Sold' | 'Returned' | 'Restocked' | 'StockAdjusted' | 'Cancelled' | 'Other';
     title: string;
     /** Oldest first in the response. */
     occurredAt: string;
@@ -370,6 +371,16 @@ export interface StockHistoryEntry {
     otherShopName?: string | null;
     /** What the structured fields don't say (import, cancel reason, return outcome, website dispatch…). */
     note?: string | null;
+    /** Raw stored EventType (Recorded only), e.g. "Adjusted"; kept for diagnosis. */
+    eventType?: string | null;
+    /** Who partyName is: "Supplier", "Customer" or another party type sent by the server. */
+    partyLabel?: string | null;
+    /** Structured reason code (Recorded only), e.g. RETURN_BACK_IN_STOCK, STOCK_EDIT. */
+    purpose?: string | null;
+    /** Gross weight moved by the step, grams (when known). */
+    grossWeight?: number | null;
+    /** What the step left the item as, e.g. "In transit, not for sale", "Back in stock". */
+    availabilityAfter?: string | null;
 }
 
 export interface StockHistoryRow {

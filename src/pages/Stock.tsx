@@ -469,7 +469,7 @@ export const Stock = () => {
         setConfirmOpen(false);
         setDeleteId(null);
       },
-      onError: () => toast.error("Failed to delete stock entry"),
+      onError: (e: any) => toast.error([e?.response?.data?.message, ...(e?.response?.data?.reasons ?? [])].filter(Boolean).join(" ") || "Failed to delete stock entry"),
     });
   };
 

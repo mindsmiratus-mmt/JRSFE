@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { format } from "date-fns";
-import { Eye, FileText, PackagePlus } from "lucide-react";
+import { Eye, FileText, PackagePlus, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -29,21 +29,32 @@ export const PurchaseReceipts = () => {
     const { data = [], isLoading } = usePurchaseReceipts(filters);
 
     const columns: Column<PurchaseReceiptListItem>[] = [
-        { key: "receiptNo", label: "Receipt", render: (r) => <span className="font-medium">{r.receiptNo}</span> },
+        {
+            key: "receiptNo", label: "Receipt",
+            render: (r) => (
+                <span className="font-medium">
+                    {r.receiptNo}
+                    {r.receiptStatus === "Open" && <span className="ml-2 text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded px-1">Open</span>}
+                </span>
+            ),
+        },
         { key: "vendorName", label: "Vendor" },
         { key: "supplierInvoiceNo", label: "Invoice no" },
         { key: "supplierInvoiceDate", label: "Invoice date", render: (r) => day(r.supplierInvoiceDate) },
         { key: "shopName", label: "Shop" },
         { key: "receivedDate", label: "Received", render: (r) => day(r.receivedDate) },
         { key: "createdBy", label: "By" },
-        { key: "calcPieces", label: "Pieces" },
+        // An open receipt has no totals yet: show its items so far.
+        { key: "calcPieces", label: "Pieces", render: (r) => (r.receiptStatus === "Open" ? `${r.lineCount} item(s) so far` : r.calcPieces) },
         {
             key: "pendingCount", label: "Sale approval",
-            render: (r) => r.pendingCount > 0
+            render: (r) => r.receiptStatus === "Open"
+                ? <span className="text-amber-700">Being received</span>
+                : r.pendingCount > 0
                 ? <span className="text-amber-700">{r.pendingCount} pending · {r.approvedCount} approved</span>
                 : <span className="text-green-700">All {r.approvedCount} approved</span>,
         },
-        { key: "calcAmount", label: "Amount", render: (r) => money(r.calcAmount) },
+        { key: "calcAmount", label: "Amount", render: (r) => (r.receiptStatus === "Open" ? "–" : money(r.calcAmount)) },
         { key: "hasDifference", label: "Difference", render: (r) => (r.hasDifference ? <span className="text-red-700">⚠ yes</span> : "–") },
     ];
 
@@ -85,7 +96,14 @@ export const PurchaseReceipts = () => {
                         data={data}
                         loading={isLoading}
                         emptyMessage="No purchase receipts"
-                        actions={[{ label: "Open", icon: <Eye />, onClick:(r) => navigate(`/admin/purchase-receipts/${r.id}`) }]}
+                        actions={[
+                            {
+                                label: "Continue receiving", icon: <Play />,
+                                onClick: (r) => navigate(`/admin/stock/receive?receipt=${r.id}`),
+                                hidden: (r) => r.receiptStatus !== "Open",
+                            },
+                            { label: "Open", icon: <Eye />, onClick:(r) => navigate(`/admin/purchase-receipts/${r.id}`) },
+                        ]}
                     />
                 </div>
                 {data.length >= 500 && <p className="text-xs text-gray-500">Showing the latest 500; narrow the filters to see older receipts.</p>}

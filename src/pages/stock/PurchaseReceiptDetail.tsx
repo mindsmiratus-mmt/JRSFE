@@ -50,7 +50,9 @@ export const PurchaseReceiptDetail = () => {
     if (isLoading) return <div className="p-6"><Loader2 className="h-5 w-5 animate-spin" /></div>;
     if (isError || !r) return <div className="p-6 text-sm text-red-600">Purchase receipt not found.</div>;
 
-    const pendingIds = r.lines.filter((l) => l.status === "Pending").map((l) => l.stockEntryId);
+    const isOpen = r.receiptStatus === "Open";
+    // Items of an open receipt become Available when it is finished, not through Sale Approval.
+    const pendingIds = isOpen ? [] : r.lines.filter((l) => l.status === "Pending").map((l) => l.stockEntryId);
     const pending = pendingIds.length;
     // Receipts saved before receiving = approval may still have pending items: approve them all here in one step.
     const onApproveAll = () =>
@@ -84,6 +86,9 @@ export const PurchaseReceiptDetail = () => {
                 fullWidth
                 rightActions={
                     <div className="flex gap-2">
+                        {isOpen && (
+                            <Button onClick={() => navigate(`/admin/stock/receive?receipt=${r.id}`)}>Continue receiving</Button>
+                        )}
                         <Button variant="outline" onClick={onPrint} disabled={printing || r.lines.length === 0}>
                             {printing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Printer className="h-4 w-4 mr-2" />}Print tags
                         </Button>
@@ -103,7 +108,13 @@ export const PurchaseReceiptDetail = () => {
             />
             <div className="p-4 md:p-6 space-y-4">
                 {/* Receiving = approval (§0.10.12): items become Available when the receipt is saved. Later sales show as Sold. */}
-                {r.lines.length > 0 && (pending === 0 ? (
+                {isOpen && (
+                    <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-md px-4 py-2 text-sm">
+                        <b>Still being received.</b> {r.lines.length} item(s) saved and tagged so far. They become Available for sale when
+                        the receipt is finished; the totals below are filled in then.
+                    </div>
+                )}
+                {!isOpen && r.lines.length > 0 && (pending === 0 ? (
                     <div className="bg-green-50 border border-green-200 text-green-800 rounded-md px-4 py-2 text-sm">
                         <b>Available for sale.</b> All {r.lines.length} item(s) were approved when the receipt was saved
                         {statusSummary(r.lines) && <> · now: {statusSummary(r.lines)}</>}.

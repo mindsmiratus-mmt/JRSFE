@@ -1,4 +1,10 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useParams } from 'react-router-dom';
+
+/** A saved transfer cannot be edited (saving the old edit form created a NEW transfer, docs/Challan §15 D-H): open it read-only. */
+function StockTransferEditRedirect() {
+  const { id } = useParams<{ id: string }>();
+  return <Navigate to={`/admin/stock-transfer/view/${id}`} replace />;
+}
 import { AuthProvider } from './contexts/AuthContext';
 import { QueryProvider } from './components/providers/QueryProvider';
 import { ProtectedRoute } from './components/ProtectedRoute';
@@ -70,6 +76,10 @@ import  StockAvailable  from './pages/StockAvaliable';
 import { ReceiveStock } from './pages/stock/ReceiveStock';
 import { PurchaseReceipts } from './pages/stock/PurchaseReceipts';
 import { PurchaseReceiptDetail } from './pages/stock/PurchaseReceiptDetail';
+import { ChallanRegister } from './pages/challan/ChallanRegister';
+import { ChallanOutNew } from './pages/challan/ChallanOutNew';
+import { ChallanInNew } from './pages/challan/ChallanInNew';
+import { ChallanDetailPage } from './pages/challan/ChallanDetail';
 import { ShopCurrentRatePage } from './pages/ShopCurrentRate';
 import {ItemRepair} from './pages/ItemRepair';
 import { EmailTemplates } from './pages/EmailTemplates';
@@ -130,6 +140,11 @@ const AppRoutes = () => {
         <Route path="stock/receive" element={<ReceiveStock />} />
         <Route path="purchase-receipts" element={<PurchaseReceipts />} />
         <Route path="purchase-receipts/:id" element={<PurchaseReceiptDetail />} />
+        {/* Challans IN / OUT and the common register (JRS docs/Challan/P1_PLAN.md, P1a). */}
+        <Route path="challan" element={<ChallanRegister />} />
+        <Route path="challan/out/new" element={<ChallanOutNew />} />
+        <Route path="challan/in/new" element={<ChallanInNew />} />
+        <Route path="challan/:id" element={<ChallanDetailPage />} />
         <Route path='batch/add' element={<BatchForm/>}/>
         <Route path="stock/edit/:id" element={<StockEntryFormPage />} />
         <Route path="stock-available" element={<StockAvailable />} />
@@ -177,7 +192,7 @@ const AppRoutes = () => {
         <Route path="porter/edit/:id" element={<PorterFormPage />} />
         <Route path='stock-transfer' element={<StockTransfer />} />
         <Route path='stock-transfer/new' element={<StockTransferFormPage />} />
-       <Route path='stock-transfer/edit/:id' element={<StockTransferFormPage />} />
+       <Route path='stock-transfer/edit/:id' element={<StockTransferEditRedirect />} />
        <Route path='stock-transfer/view/:id' element={<StockTransferFormPage />} />
 
        <Route path='stock-transfer-approve' element={<StockTransferApproval/>}/>

@@ -8,6 +8,9 @@ export const STOCK_STATE_ORDER = [
   "TransferReserved",
   "InTransit",
   "Reserved",
+  "ChallanReserved",
+  "OutOnChallan",
+  "OnHold",
   "PendingSaleApproval",
   "NotInStore",
   "Sold",
@@ -19,6 +22,9 @@ export function stockStateLabel(state?: string | null): string {
     case "TransferReserved": return "Reserved for Transfer";
     case "InTransit": return "In Transit";
     case "Reserved": return "In Transit (legacy)";
+    case "ChallanReserved": return "Reserved for Challan";
+    case "OutOnChallan": return "Out on Challan";
+    case "OnHold": return "On Hold (damaged return)";
     case "Sold": return "Sold";
     case "PendingSaleApproval": return "Pending Sale Approval";
     case "NotInStore": return "Not in store (qty 0)";
@@ -35,6 +41,9 @@ export function stockStateClass(state?: string | null): string {
     case "TransferReserved":
     case "InTransit":
     case "Reserved": return "bg-blue-50 text-blue-700 border-blue-200";
+    case "ChallanReserved":
+    case "OutOnChallan": return "bg-violet-50 text-violet-700 border-violet-200";
+    case "OnHold": return "bg-red-50 text-red-700 border-red-200";
     case "PendingSaleApproval": return "bg-amber-50 text-amber-800 border-amber-200";
     case "Sold": return "bg-gray-100 text-gray-700 border-gray-200";
     default: return "bg-gray-50 text-gray-600 border-gray-200";
