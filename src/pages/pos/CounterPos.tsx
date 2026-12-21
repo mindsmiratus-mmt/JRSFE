@@ -482,6 +482,7 @@ export const CounterPos = () => {
               setRewardUsed={setRewardUsed}
               billTotal={billTotal}
               disabled={sale.isPending}
+              oldMetalCustomerId={customer && !isCashCustomer(customer.name) ? customer.id : null}
             />
             <p className="text-xs text-gray-400">
               This bill is your open sale session for {selectedShop.name}; the old Sale screen shows the same bill. Items are held only when

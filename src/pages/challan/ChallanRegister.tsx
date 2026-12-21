@@ -16,7 +16,7 @@ import { useShops } from "@/hooks/useShop";
 import { useAuth } from "@/contexts/AuthContext";
 import { getModulePermissions } from "@/utils/permission";
 import {
-    CHALLAN_MODULE, STATUS_CLASS, STATUS_LABEL, challanError, openChallanPdf, useChallanPurposes, useChallanRegister,
+    CHALLAN_MODULE, STATUS_CLASS, STATUS_LABEL, challanError, openChallanPrint, useChallanPurposes, useChallanRegister,
     type ChallanRegisterFilters, type ChallanRegisterRow,
 } from "@/hooks/useChallan";
 
@@ -73,11 +73,18 @@ export const ChallanRegister = () => {
         { key: "date", label: "Date", render: (r) => day(r.date) },
         {
             key: "direction", label: "Type",
-            render: (r) => (
-                <span className={r.direction === "IN" ? "text-sky-700" : r.direction === "OUT" ? "text-violet-700" : "text-blue-700"}>
-                    {r.direction === "TRANSFER" ? "Transfer" : r.direction}
-                </span>
-            ),
+            // A stock transfer always says so (also with a shop filter, where it is OUT for the source and IN for the destination).
+            render: (r) => r.kind === "Transfer"
+                ? (
+                    <span className="text-xs border rounded px-1.5 py-0.5 bg-blue-50 text-blue-700 border-blue-200 whitespace-nowrap">
+                        Stock transfer{r.direction === "OUT" ? " · out" : r.direction === "IN" ? " · in" : ""}
+                    </span>
+                )
+                : (
+                    <span className={r.direction === "IN" ? "text-sky-700" : "text-violet-700"}>
+                        Challan {r.direction}
+                    </span>
+                ),
         },
         { key: "purposeName", label: "Purpose" },
         {
@@ -174,7 +181,7 @@ export const ChallanRegister = () => {
                             { label: "Open", icon: <Eye />, onClick: (r) => open(r) },
                             {
                                 label: "Print", icon: <Printer />, hidden: (r) => r.kind !== "Challan",
-                                onClick: (r) => openChallanPdf(r.docId, r.number).catch((e) => toast.error(challanError(e, "The challan could not be printed."))),
+                                onClick: (r) => { if (!openChallanPrint(r.docId)) toast.error("Allow pop-ups for this site to open the print page."); },
                             },
                         ]}
                     />

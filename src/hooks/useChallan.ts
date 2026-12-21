@@ -20,6 +20,8 @@ export interface ChallanPurpose {
     reasonRequired: boolean;
     placeRequired: boolean;
     staffCreatable: boolean;
+    /** false: goods are given away permanently at dispatch (gift, owner use, sample / donation). */
+    returnable: boolean;
 }
 
 export interface ChallanItemLookup {
@@ -61,6 +63,8 @@ export interface CreateChallanOutRequest {
     partyPhone?: string | null;
     partyPlace?: string | null;
     porterId?: number | null;
+    /** yyyy-MM-dd; null = today. An earlier day needs Admin / Store Manager / Manager (at most 3 months). */
+    challanDate?: string | null;
     expectedReturnDate?: string | null;
     reason?: string | null;
     remarks?: string | null;
@@ -219,9 +223,16 @@ export interface ChallanDetail {
     purposeName: string;
     documentTitle: string;
     partyLabel: string;
+    /** false: a non-returnable OUT (gift, owner use, sample): no return date, closed at dispatch. */
+    returnable: boolean;
     status: string;
     shopId: number;
     shopName: string | null;
+    /** Print header (as on invoices). */
+    shopDisplayName: string | null;
+    shopAddress: string | null;
+    shopPhone: string | null;
+    shopGstNo: string | null;
     partyType: string;
     customerId: number | null;
     vendorId: number | null;
@@ -236,6 +247,8 @@ export interface ChallanDetail {
     reason: string | null;
     remarks: string | null;
     createDate: string;
+    /** The challan (document) date; earlier than createDate for a back-dated challan. */
+    challanDate: string;
     createdBy: string;
     dispatchedBy: string | null;
     dispatchedAt: string | null;
@@ -283,6 +296,7 @@ export const STATUS_LABEL: Record<string, string> = {
     Returned: "Returned",
     Received: "Received",
     Completed: "Completed",
+    Issued: "Permanently issued",
     Cancelled: "Cancelled",
     PendingApproval: "Pending approval",
     InTransit: "In transit",
@@ -300,6 +314,7 @@ export const STATUS_CLASS: Record<string, string> = {
     Received: "bg-sky-50 text-sky-700 border-sky-200",
     Returned: "bg-emerald-50 text-emerald-700 border-emerald-200",
     Completed: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    Issued: "bg-gray-100 text-gray-700 border-gray-200",
     Cancelled: "bg-gray-100 text-gray-600 border-gray-200",
     Rejected: "bg-gray-100 text-gray-600 border-gray-200",
 };
@@ -309,6 +324,7 @@ export const LINE_STATE_LABEL: Record<string, string> = {
     Out: "Out",
     PartlyReturned: "Partly back",
     Returned: "Back",
+    Issued: "Given (permanent)",
     Reversed: "Issue reversed",
     Cancelled: "Cancelled",
     Received: "Received",
@@ -389,16 +405,5 @@ export const useReturnToCustomer = () =>
     useChallanMutation(async ({ id, request }: { id: number; request: ReturnToCustomerRequest }) =>
         (await api.post<ChallanSaveResult>(`/Challan/${id}/return-to-customer`, request)).data);
 
-/** Opens the challan PDF in a new tab (download when pop-ups are blocked). */
-export const openChallanPdf = async (id: number, number: string) => {
-    const res = await api.get(`/Challan/${id}/pdf`, { responseType: "blob", headers: { Accept: "application/pdf" } });
-    const url = URL.createObjectURL(new Blob([res.data], { type: "application/pdf" }));
-    if (!window.open(url, "_blank")) {
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = `${number}.pdf`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-    }
-};
+/** Opens the browser print page of a challan in a new tab (no PDF is built on the server). Returns false when pop-ups are blocked. */
+export const openChallanPrint = (id: number) => !!window.open(`/print/challan/${id}`, "_blank");

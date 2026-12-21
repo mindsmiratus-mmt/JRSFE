@@ -295,7 +295,7 @@ export interface StockItemView {
 export interface StockItemsPageParams extends StockEntriesFilter {
     page: number;
     pageSize: number;
-    itemId?: string;
+    tagNumber?: string;
     itemName?: string;
     category?: string;
     entryType?: string;

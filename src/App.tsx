@@ -80,6 +80,12 @@ import { ChallanRegister } from './pages/challan/ChallanRegister';
 import { ChallanOutNew } from './pages/challan/ChallanOutNew';
 import { ChallanInNew } from './pages/challan/ChallanInNew';
 import { ChallanDetailPage } from './pages/challan/ChallanDetail';
+import { ChallanPrintPage } from './pages/challan/ChallanPrint';
+import { OldMetalRegister } from './pages/oldmetal/OldMetalRegister';
+import { OldMetalDetailPage } from './pages/oldmetal/OldMetalDetail';
+import { OldMetalPrintPage } from './pages/oldmetal/OldMetalPrint';
+import { OldMetalBatchDetailPage, OldMetalBatchNewPage } from './pages/oldmetal/OldMetalBatches';
+import { OldMetalBatchPrintPage } from './pages/oldmetal/OldMetalBatchPrint';
 import { ShopCurrentRatePage } from './pages/ShopCurrentRate';
 import {ItemRepair} from './pages/ItemRepair';
 import { EmailTemplates } from './pages/EmailTemplates';
@@ -97,6 +103,12 @@ const AppRoutes = () => {
       {/* <Route path="/login" element={isAuthenticated ? <Navigate to="/admin/dashboard" replace /> : <Login />} /> */}
       <Route path="/login" element={<Login />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
+      {/* Challan print page: own tab, no menu; printed by the browser (no server PDF). */}
+      <Route path="/print/challan/:id" element={<ProtectedRoute><ChallanPrintPage /></ProtectedRoute>} />
+      {/* Old metal purchase voucher: own tab, printed by the browser (JRS docs/OldMetal/OLD_METAL_PLAN.md, OM1). */}
+      <Route path="/print/old-metal/:id" element={<ProtectedRoute><OldMetalPrintPage /></ProtectedRoute>} />
+      {/* Old metal batch dispatch note (OM4). */}
+      <Route path="/print/old-metal-batch/:id" element={<ProtectedRoute><OldMetalBatchPrintPage /></ProtectedRoute>} />
       
       <Route
         path="/admin"
@@ -145,6 +157,12 @@ const AppRoutes = () => {
         <Route path="challan/out/new" element={<ChallanOutNew />} />
         <Route path="challan/in/new" element={<ChallanInNew />} />
         <Route path="challan/:id" element={<ChallanDetailPage />} />
+        {/* Stock → Old Metal: register of all old-metal purchases (JRS docs/OldMetal/OLD_METAL_PLAN.md, OM1). */}
+        <Route path="old-metal" element={<OldMetalRegister />} />
+        <Route path="old-metal/:id" element={<OldMetalDetailPage />} />
+        {/* Old metal melt / sell batches (OM4). */}
+        <Route path="old-metal/batches/new" element={<OldMetalBatchNewPage />} />
+        <Route path="old-metal/batches/:id" element={<OldMetalBatchDetailPage />} />
         <Route path='batch/add' element={<BatchForm/>}/>
         <Route path="stock/edit/:id" element={<StockEntryFormPage />} />
         <Route path="stock-available" element={<StockAvailable />} />

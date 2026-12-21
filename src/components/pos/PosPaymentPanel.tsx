@@ -1,5 +1,6 @@
-import type { ReactNode } from "react";
-import { Gift, Plus, Trash2 } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Coins, Gift, Plus, Trash2 } from "lucide-react";
+import { OldMetalPurchaseDialog, type SavedOldMetalPurchase } from "@/components/oldmetal/OldMetalPurchaseDialog";
 import { Button } from "@/components/ui/button";
 import { inr } from "@/hooks/usePos";
 import { PAYMENT_METHODS, newPaymentRow, paise, type PaymentCheck, type PaymentRow } from "./posPayments";
@@ -16,6 +17,8 @@ interface Props {
   setRewardUsed: (v: string) => void;
   billTotal: number;
   disabled?: boolean;
+  /** OM2: the bill's customer; old metal is credited to their wallet. Null or the cash customer: no old metal. */
+  oldMetalCustomerId?: number | null;
 }
 
 // Input group (Bootstrap style): one bordered box holding addons, inputs and attached buttons.
@@ -38,7 +41,25 @@ const Addon = ({ children, right }: { children: ReactNode; right?: boolean }) =>
  */
 export const PosPaymentPanel = ({
   rows, setRows, netPayable, check, bankOptions, rewardBalance, returnBalance, rewardUsed, setRewardUsed, billTotal, disabled,
+  oldMetalCustomerId,
 }: Props) => {
+  const [oldMetalOpen, setOldMetalOpen] = useState(false);
+  // OM2: the purchase is saved (wallet credit) at once; its credit is added here as a Return Balance payment, capped at
+  // what is still due. On Complete Sale the server links the purchase to the bill.
+  const addOldMetal = (p: SavedOldMetalPurchase) => {
+    const othersP = rows.reduce((sum, r) => sum + paise(Number(r.amount) || 0), 0);
+    const single = rows.length === 1 && !rows[0].oldMetal && (rows[0].amount === "" || Number(rows[0].amount) === netPayable);
+    const dueP = single ? paise(netPayable) : Math.max(0, paise(netPayable) - othersP);
+    const amountP = Math.min(paise(p.totalCost), dueP > 0 ? dueP : paise(p.totalCost));
+    const row = { ...newPaymentRow(4, String(amountP / 100)), reference: p.purchaseNo, oldMetal: p };
+    if (single) {
+      // The one automatic row becomes "the rest": the old metal first, then what is left (blank when nothing is).
+      const restP = Math.max(0, paise(netPayable) - amountP);
+      setRows([row, { ...rows[0], amount: restP > 0 ? String(restP / 100) : "" }]);
+    } else {
+      setRows([...rows, row]);
+    }
+  };
   const maxReward = Math.max(0, Math.min(Math.floor(rewardBalance), Math.floor(billTotal)));
 
   const update = (key: string, patch: Partial<PaymentRow>) => setRows(rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
@@ -66,7 +87,7 @@ export const PosPaymentPanel = ({
                     <select
                       className="px-3 text-sm bg-gray-100 border-r border-gray-300 outline-none cursor-pointer disabled:opacity-50"
                       value={r.method}
-                      disabled={disabled}
+                      disabled={disabled || !!r.oldMetal}
                       aria-label="Payment method"
                       onChange={(e) => update(r.key, { method: Number(e.target.value), machineOrBank: "" })}
                     >
@@ -128,7 +149,15 @@ export const PosPaymentPanel = ({
                     </Button>
                   )}
                 </div>
-                {r.method === 4 && <p className="text-xs text-gray-500">Return balance available: {inr(returnBalance)}</p>}
+                {r.oldMetal ? (
+                  <p className="text-xs text-amber-800">
+                    Old metal {r.oldMetal.purchaseNo}: {inr(r.oldMetal.totalCost)} credited to the customer's Return Balance
+                    {paise(Number(r.amount) || 0) < paise(r.oldMetal.totalCost) &&
+                      ` · ${inr((paise(r.oldMetal.totalCost) - paise(Number(r.amount) || 0)) / 100)} stays in Return Balance`}
+                  </p>
+                ) : (
+                  r.method === 4 && <p className="text-xs text-gray-500">Return balance available: {inr(returnBalance)}</p>
+                )}
               </div>
             );
           })}
@@ -146,6 +175,27 @@ export const PosPaymentPanel = ({
           >
             <Plus /> Add payment
           </Button>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-9 ml-2 border-dashed border-amber-400 text-amber-900 hover:bg-amber-50"
+            disabled={disabled || !oldMetalCustomerId}
+            title={oldMetalCustomerId ? "Buy the customer's old gold / silver and use it on this bill" : "Select the customer first: old metal is credited to the customer's wallet."}
+            onClick={() => setOldMetalOpen(true)}
+          >
+            <Coins /> Old metal
+          </Button>
+          {oldMetalCustomerId ? (
+            <OldMetalPurchaseDialog
+              key={oldMetalCustomerId}
+              customerId={oldMetalCustomerId}
+              open={oldMetalOpen}
+              onClose={() => setOldMetalOpen(false)}
+              onSaved={addOldMetal}
+              title="Old metal from the customer"
+              note="Saving records the purchase and credits the customer's Return Balance now; the amount is added below as a payment on this bill. If the bill is not completed, the credit stays in the customer's wallet."
+            />
+          ) : null}
         </div>
 
         <div className="space-y-3">

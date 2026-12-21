@@ -88,7 +88,7 @@ export const ChallanInNew = () => {
     return (
         <div className="min-h-screen bg-gray-50">
             <PageHeader title="Customer goods IN" icon={<ArrowDownToLine className="h-6 w-6" />} fullWidth
-                rightActions={<Button variant="outline" onClick={() => navigate("/admin/challan")}>Back to register</Button>} />
+                rightActions={<Button variant="outline" onClick={() => navigate("/admin/challan")}>All challans</Button>} />
             <div className="p-4 md:p-6 space-y-4 max-w-6xl">
                 <p className="text-sm text-gray-600">
                     For a customer's own jewellery received for repair or valuation. It is not added to shop stock.

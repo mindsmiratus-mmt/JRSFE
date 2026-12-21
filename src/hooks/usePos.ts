@@ -182,6 +182,8 @@ export interface PosPaymentEntry {
   machineOrBank?: string;
   reference?: string;
   note?: string;
+  /** OM2: this Return Balance payment is the credit of an old-metal purchase taken at the counter. */
+  oldMetalPurchaseId?: number;
 }
 
 export interface PosSaleRequest {

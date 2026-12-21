@@ -12,7 +12,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { toast } from "@/components/ui/toast";
 import { stockStateClass, stockStateLabel } from "@/lib/stock/availabilityLabel";
 import {
-    LINE_STATE_LABEL, STATUS_CLASS, STATUS_LABEL, challanError, newRequestId, openChallanPdf, useCancelChallan, useChallan,
+    LINE_STATE_LABEL, STATUS_CLASS, STATUS_LABEL, challanError, newRequestId, openChallanPrint, useCancelChallan, useChallan,
     useDispatchChallan, useExtendChallan, useReceiveBack, useReleaseChallanLine, useReturnToCustomer, useReverseIssue,
     type ChallanDetail, type ChallanDetailLine,
 } from "@/hooks/useChallan";
@@ -123,10 +123,10 @@ const ChallanView = ({ c }: { c: ChallanDetail }) => {
                 fullWidth
                 rightActions={
                     <div className="flex gap-2">
-                        <Button variant="outline" onClick={() => openChallanPdf(c.id, c.movementNo).catch(fail("The challan could not be printed."))}>
+                        <Button variant="outline" onClick={() => { if (!openChallanPrint(c.id)) toast.error("Allow pop-ups for this site to open the print page."); }}>
                             <Printer className="h-4 w-4 mr-2" /> Print
                         </Button>
-                        <Button variant="outline" onClick={() => navigate("/admin/challan")}>Register</Button>
+                        <Button variant="outline" onClick={() => navigate("/admin/challan")}>All challans</Button>
                     </div>
                 }
             />
@@ -139,9 +139,14 @@ const ChallanView = ({ c }: { c: ChallanDetail }) => {
                     <div><div className="text-gray-500 text-xs">Purpose</div>{c.purposeName}</div>
                     <div><div className="text-gray-500 text-xs">{c.partyLabel}</div>{c.partyName}{c.partyPhone && <div className="text-xs text-gray-500">{c.partyPhone}</div>}{c.partyPlace && <div className="text-xs text-gray-500">{c.partyPlace}</div>}</div>
                     <div><div className="text-gray-500 text-xs">Shop</div>{c.shopName}</div>
+                    <div><div className="text-gray-500 text-xs">Challan date</div>{day(c.challanDate)}</div>
                     <div><div className="text-gray-500 text-xs">Created</div>{when(c.createDate)}<div className="text-xs text-gray-500">by {c.createdBy}</div></div>
                     {c.dispatchedAt && <div><div className="text-gray-500 text-xs">Dispatched</div>{when(c.dispatchedAt)}<div className="text-xs text-gray-500">by {c.dispatchedBy}</div></div>}
                     {c.expectedReturnDate && <div><div className="text-gray-500 text-xs">{c.direction === "OUT" ? "Return by" : "Ready by"}</div>{day(c.expectedReturnDate)}</div>}
+                    {c.direction === "OUT" && c.returnable === false && (
+                        <div><div className="text-gray-500 text-xs">Return</div>Not returnable
+                            <div className="text-xs text-gray-500">{c.status === "PendingDispatch" ? "Removed from stock for good when an Admin dispatches it" : "Given away permanently; no invoice"}</div></div>
+                    )}
                     {c.porterName && <div><div className="text-gray-500 text-xs">Carried by</div>{c.porterName}</div>}
                     {c.cancelledAt && <div className="col-span-2"><div className="text-gray-500 text-xs">Cancelled</div>{when(c.cancelledAt)} by {c.cancelledBy}: {c.cancelReason}</div>}
                     {c.reason && <div className="col-span-2"><div className="text-gray-500 text-xs">Reason</div>{c.reason}</div>}
@@ -163,9 +168,11 @@ const ChallanView = ({ c }: { c: ChallanDetail }) => {
                 <div className="flex flex-wrap gap-2 items-center">
                     {c.canDispatch && (
                         <Button disabled={busy} onClick={() => dispatch.mutate(c.id, {
-                            onSuccess: () => toast.success(`${c.movementNo} dispatched. The items are now out of the shop.`),
+                            onSuccess: () => toast.success(c.returnable === false
+                                ? `${c.movementNo} dispatched. The items are permanently issued and removed from stock.`
+                                : `${c.movementNo} dispatched. The items are now out of the shop.`),
                             onError: fail("The challan could not be dispatched. Nothing was changed."),
-                        })}><Truck className="h-4 w-4 mr-2" /> Goods checked – dispatch</Button>
+                        })}><Truck className="h-4 w-4 mr-2" /> {c.returnable === false ? "Goods checked – issue permanently" : "Goods checked – dispatch"}</Button>
                     )}
                     {c.status === "PendingDispatch" && !c.canDispatch && c.dispatchNote && <span className="text-sm text-amber-700">{c.dispatchNote}</span>}
                     {c.canReceiveBack && <Button disabled={busy} onClick={startReturn}><Undo2 className="h-4 w-4 mr-2" /> Receive back</Button>}

@@ -192,7 +192,7 @@ export const Stock = () => {
 
   const [filterEntryType, setFilterEntryType] = usePersistedState<string>("stock_filterEntryType", "");
 
-  const [filterItemId, setFilterItemId] = usePersistedState<string>("stock_filterItemId", "");
+  const [filterTagNumber, setFilterTagNumber] = usePersistedState<string>("stock_filterTagNumber", "");
   const [filterItemName, setFilterItemName] = usePersistedState<string>("stock_filterItemName", "");
   const [filterCategory, setFilterCategory] = usePersistedState<string>("stock_filterCategory", "");
   const [fromDate, setFromDate] = usePersistedState<string | null>("stock_fromDate", null);
@@ -250,13 +250,13 @@ export const Stock = () => {
   // One row per item: the server applies every filter (text filters after a short pause in typing), counts every
   // filtered line and returns only the requested page. All rows: unchanged, loaded once and filtered here.
   const textFilters = useDebouncedValue(
-    { itemId: filterItemId.trim(), itemName: filterItemName.trim(), category: filterCategory.trim() },
+    { tagNumber: filterTagNumber.trim(), itemName: filterItemName.trim(), category: filterCategory.trim() },
     300,
   );
   const allRowsQuery = useStockEntries(serverFilters, !viewByItem);
   const itemsQuery = useStockItemsPage({
     ...serverFilters,
-    itemId: textFilters.itemId || undefined,
+    tagNumber: textFilters.tagNumber || undefined,
     itemName: textFilters.itemName || undefined,
     category: textFilters.category || undefined,
     entryType: filterEntryType.trim() || undefined,
@@ -323,9 +323,13 @@ export const Stock = () => {
     if (viewByItem) return stockEntries;
     let result = [...stockEntries];
 
-    if (filterItemId.trim() !== "") {
-      const query = filterItemId.toLowerCase().trim();
-      result = result.filter(entry => String(entry.itemId).toLowerCase().includes(query));
+    if (filterTagNumber.trim() !== "") {
+      const query = filterTagNumber.toLowerCase().trim();
+      // The tag shown in the list: the stored tag, or the ItemId when it has none.
+      result = result.filter(entry => {
+        const tag = String(entry.tagNumber ?? "").trim();
+        return (tag === "" || tag === "0" ? String(entry.itemId) : tag).toLowerCase().includes(query);
+      });
     }
 
     if (filterItemName.trim() !== "") {
@@ -351,7 +355,7 @@ export const Stock = () => {
     return result.sort((a, b) => {
       return new Date(b.createDate).getTime() - new Date(a.createDate).getTime();
     });
-}, [viewByItem, stockEntries, filterItemId, filterItemName, filterCategory, filterEntryType]);
+}, [viewByItem, stockEntries, filterTagNumber, filterItemName, filterCategory, filterEntryType]);
 
   /** Lines matching the filters: the server's total in item view, the filtered rows in All rows view. */
   const totalCount = viewByItem ? (itemsQuery.data?.total ?? 0) : filteredAndSortedData.length;
@@ -526,7 +530,7 @@ export const Stock = () => {
 
     setFilterEntryType("");
 
-    setFilterItemId("");
+    setFilterTagNumber("");
     setFilterItemName("");
     setFilterCategory("");
     setFromDate(null);
@@ -539,7 +543,7 @@ export const Stock = () => {
     filterMetal !== "" ||
     filterEntryType !== "" ||
 
-    filterItemId !== "" ||
+    filterTagNumber !== "" ||
     filterItemName !== "" ||
     filterCategory !== "" ||
     fromDate !== null ||
@@ -665,15 +669,15 @@ export const Stock = () => {
       {/* Filters */}
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-8 gap-4 bg-white p-4 rounded-lg border border-gray-100 shadow-sm">
         
-        {/* Item ID Search */}
+        {/* Tag Number Search */}
         <div className="space-y-1.5">
-          <label className="text-sm font-medium text-gray-700">Item ID</label>
+          <label className="text-sm font-medium text-gray-700">Tag Number</label>
           <input
             type="text"
-            placeholder="Search Item ID..."
-            value={filterItemId}
+            placeholder="Search tag number..."
+            value={filterTagNumber}
             onChange={(e) => {
-              setFilterItemId(e.target.value);
+              setFilterTagNumber(e.target.value);
               setPage(1);
             }}
             className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
@@ -872,11 +876,6 @@ export const Stock = () => {
                       </div>
                     );
                   },
-                },
-                {
-                  key: "itemId",
-                  label: "Item ID",
-                  render: (r: any) => r.itemId,
                 },
                 {
                   key: "tagNumber",
@@ -1254,9 +1253,6 @@ export const Stock = () => {
                                       ) : (
                                           <img src={logo} alt="No image" className="w-full h-full object-contain opacity-50 p-2" />
                                       )}
-                                      <span className="absolute bottom-0 right-0 bg-black/60 text-white text-[9px] px-1 rounded-tl-md font-mono">
-                                          ID:{r.itemId}
-                                      </span>
                                   </div>
                                   
                                   {/* Main Info */}

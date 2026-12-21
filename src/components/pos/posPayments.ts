@@ -7,6 +7,8 @@ export interface PaymentRow {
   amount: string;
   machineOrBank: string;
   reference: string;
+  /** OM2: old metal bought at the counter; this Return Balance row is its credit (linked to the bill on Complete Sale). */
+  oldMetal?: { id: number; purchaseNo: string; totalCost: number };
 }
 
 export const PAYMENT_METHODS = [
@@ -48,11 +50,13 @@ export const checkPayments = (rows: PaymentRow[], netPayable: number, returnBala
     const m = PAYMENT_METHODS.find((x) => x.value === r.method)!;
     if (m.needsBank && !r.machineOrBank.trim()) error ??= `Enter the ${m.bankLabel} for the ${m.label} payment.`;
     if (r.method === 4 && !allowExchange) error ??= "Return Balance cannot be used here.";
+    if (r.oldMetal && r.method !== 4) error ??= `Old metal ${r.oldMetal.purchaseNo} must stay a Return Balance payment.`;
     entries.push({
       method: r.method,
       amount: Number(amount.toFixed(2)),
       machineOrBank: m.needsBank ? r.machineOrBank.trim() : undefined,
       reference: r.reference.trim() || undefined,
+      oldMetalPurchaseId: r.oldMetal?.id,
     });
   }
   const receivedP = entries.reduce((s, e) => s + paise(e.amount), 0);

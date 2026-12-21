@@ -95,6 +95,8 @@ const menuItems: MenuItem[] = [
       // { name: 'Stock Movement', path: '/admin/stock-movement', module: 'Stock Movement', icon: ArrowLeftRight },
       // Challans IN / OUT + the common register (transfers listed read-only). Same module as Stock Transfer (P1a).
       { name: 'Challans', path: '/admin/challan', module: 'Stock Transfer', icon: ClipboardCheck },
+      // Old metal register (OM1). Same module as the customer wallet page, where purchases are recorded.
+      { name: 'Old Metal', path: '/admin/old-metal', module: 'Customer', icon: Coins },
       { name: 'Stock Transfer', path: '/admin/stock-transfer', module: 'Stock Transfer', icon: ArrowLeftRight },
       { name: 'Stock Transfer Approval', path: '/admin/stock-transfer-approve', module: 'Stock Transfer', icon: CheckCircle2 },  
       { name: 'Stock Transfer Receive', path: '/admin/stock-transfer-receive', module: 'Stock Transfer', icon: CheckCircle2 },  

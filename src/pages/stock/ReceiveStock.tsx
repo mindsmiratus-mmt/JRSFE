@@ -26,6 +26,7 @@ import { useAllLookUp, useAllBrand, useAllSockItems, useCategoryItemNames } from
 import { useAllCategory, getStockCategoryOptions } from "@/hooks/useCategory";
 import { useCurrentRates, useCurrentRatePurities, type CurrentRate } from "@/hooks/useCurruntrate";
 import {
+    OLD_METAL_VENDOR_NAME,
     useAddPurchaseReceiptLine,
     useCompletePurchaseReceipt,
     useDeletePurchaseReceiptLine,
@@ -389,7 +390,9 @@ export const ReceiveStock = () => {
     const panelKey = receiptId ? `jrs.receiveStock.panel.${receiptId}` : null;
 
     const { data: vendorsResponse = [] } = useAllVendors();
-    const vendors = (Array.isArray(vendorsResponse) ? vendorsResponse : []).filter((v) => v.isActive !== false);
+    // The old-metal system vendor is only used through Stock → Old Metal → Move to stock (OM3).
+    const vendors = (Array.isArray(vendorsResponse) ? vendorsResponse : [])
+        .filter((v) => v.isActive !== false && v.name?.trim().toLowerCase() !== OLD_METAL_VENDOR_NAME.toLowerCase());
     const { data: shopsResponse } = useShops({ pageSize: 1000 });
     const shops = shopsResponse?.data || [];
     const { data: lookupData } = useAllLookUp();
@@ -493,6 +496,9 @@ export const ReceiveStock = () => {
     const setP = <K extends keyof LineDraft>(key: K, value: LineDraft[K]) => setPanel((p) => ({ ...p, [key]: value }));
 
     const prefillMetalRate = (p: LineDraft, kt: string): LineDraft => {
+        // OM3: an old-metal piece costs what was paid for it per gram (the purchase value x its weight share), editable.
+        const suggested = receipt?.oldMetal?.suggestedRatePerGram;
+        if (suggested && suggested > 0) return { ...p, purchaseGoldRate: String(suggested) };
         const row = kt ? rateFor(rates, kt) : null;
         return { ...p, purchaseGoldRate: row ? String(row.rate ?? "") : "" };
     };
@@ -1013,10 +1019,10 @@ export const ReceiveStock = () => {
                                 </>
                             ) : (
                                 <>
-                                    <Field label="Invoice no"><ReadOnly value={receipt.supplierInvoiceNo} /></Field>
-                                    <Field label="Invoice date"><ReadOnly value={isoDay(receipt.supplierInvoiceDate) ?? "–"} /></Field>
+                                    <Field label={receipt.oldMetal ? "Old metal purchase" : "Invoice no"}><ReadOnly value={receipt.supplierInvoiceNo} /></Field>
+                                    <Field label={receipt.oldMetal ? "Purchase date" : "Invoice date"}><ReadOnly value={isoDay(receipt.supplierInvoiceDate) ?? "–"} /></Field>
                                     <Field label="Received"><ReadOnly value={isoDay(receipt.receivedDate) ?? "–"} /></Field>
-                                    <div>
+                                    {!receipt.oldMetal && <div>
                                         <Button size="sm" variant="ghost" onClick={() => setHeaderEdit({
                                             invoiceNo: receipt.supplierInvoiceNo,
                                             invoiceDate: isoDay(receipt.supplierInvoiceDate),
@@ -1024,10 +1030,25 @@ export const ReceiveStock = () => {
                                         })}>
                                             <Pencil className="h-3 w-3 mr-1" />Edit invoice details
                                         </Button>
-                                    </div>
+                                    </div>}
                                 </>
                             )}
                         </div>
+                        {receipt.oldMetal && (() => {
+                            const om = receipt.oldMetal;
+                            const over = totals.gross > om.remainingGrossWeight;
+                            return (
+                                <div className={`text-sm rounded-md border px-3 py-2 ${over ? "bg-red-50 border-red-200 text-red-800" : "bg-amber-50 border-amber-200 text-amber-900"}`}>
+                                    Old metal from <b>{om.customerName ?? "customer"}</b> ·{" "}
+                                    <button type="button" className="underline" onClick={() => navigate(`/admin/old-metal/${om.purchaseId}`)}>{om.purchaseNo}</button>
+                                    {" "}· {om.metalType}{om.purity ? ` ${om.purity}` : ""} · left in shop <b>{fmt3(om.remainingGrossWeight)} g</b> gross
+                                    {" "}· suggested purchase rate {om.suggestedRatePerGram.toLocaleString("en-IN")}/g (what was paid per gram).
+                                    {over
+                                        ? <div className="font-semibold mt-1">The items weigh {fmt3(totals.gross)} g, more than the {fmt3(om.remainingGrossWeight)} g left. Finish will be refused.</div>
+                                        : <div className="text-xs mt-1">Tag and price each piece like any new item. When you finish, their weight is taken off this purchase.</div>}
+                                </div>
+                            );
+                        })()}
                         <div className="grid grid-cols-3 md:grid-cols-7 gap-3">
                             <Field label="Pieces"><ReadOnly value={String(totals.pieces)} /></Field>
                             <Field label="Gross (g)"><ReadOnly value={fmt3(totals.gross)} /></Field>

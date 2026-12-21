@@ -231,6 +231,7 @@ export const useOldMetalPurchase = () => {
       queryClient.invalidateQueries({ queryKey: ["wallet", "customer", variables.customerId] });
       queryClient.invalidateQueries({ queryKey: ["wallet", "ledger", variables.customerId] });
       queryClient.invalidateQueries({ queryKey: ["wallet", "old-metal-purchases", variables.customerId] });
+      queryClient.invalidateQueries({ queryKey: ["old-metal"] }); // Stock → Old Metal register and totals
       toast.success("Old metal purchase recorded successfully!");
     },
     onError: (error: any) => {

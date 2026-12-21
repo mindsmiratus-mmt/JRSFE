@@ -181,8 +181,29 @@ export interface PurchaseReceiptDetail {
     createDate: string;
     createdBy: string;
     currentPieces: number;
+    /** OM3: set when this receipt moves a customer's old-metal purchase into stock (Stock → Old Metal → Move to stock). */
+    oldMetal?: PurchaseReceiptOldMetal | null;
     lines: PurchaseReceiptDetailLine[];
 }
+
+export interface PurchaseReceiptOldMetal {
+    purchaseId: number;
+    purchaseNo: string;
+    customerName: string | null;
+    metalType: string;
+    purity: string | null;
+    grossWeight: number;
+    fineWeight: number;
+    totalCost: number;
+    remainingGrossWeight: number;
+    remainingFineWeight: number;
+    status: string;
+    /** Purchase value per gram of gross weight: the suggested purchase rate of each piece (editable). */
+    suggestedRatePerGram: number;
+}
+
+/** OM3: the system vendor of "Move to stock" receipts; never offered in the vendor list. */
+export const OLD_METAL_VENDOR_NAME = "Old metal (customer purchase)";
 
 export interface PurchaseReceiptFilters {
     from?: string | null;
@@ -273,6 +294,8 @@ const useReceiptInvalidation = () => {
     return (receiptId: number) => {
         queryClient.invalidateQueries({ queryKey: ["purchaseReceipt", receiptId] });
         queryClient.invalidateQueries({ queryKey: ["purchaseReceipts"] });
+        // OM3: a "Move to stock" receipt changes its old-metal purchase (pieces, and the weight left when finished).
+        queryClient.invalidateQueries({ queryKey: ["old-metal"] });
     };
 };
 
