@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
-import { Edit, Trash2, Plus, FileText, Download, Upload, Printer, Loader2, LayoutGrid, Table as TableIcon, History } from "lucide-react";
+import { Edit, Trash2, Plus, FileText, Download, Upload, Printer, Loader2, LayoutGrid, Table as TableIcon, History, Columns3 } from "lucide-react";
 import { format } from "date-fns";
 import { useNavigate } from "react-router-dom";
 import { cn } from "@/lib/utils";
@@ -129,7 +129,15 @@ function ItemViewRecord({ v }: { v: StockItemView }) {
  * The summary line above the list: what is being counted in each view. All rows: the loaded rows after the filters.
  * One row per item: the server's summary of every filtered line (not just the page shown).
  */
-function StockCountSummary({ viewByItem, recordCount, summary }: { viewByItem: boolean; recordCount: number; summary?: StockRegisterSummary }) {
+function StockCountSummary({ viewByItem, recordCount, summary, selectedState, onSelectState }: {
+  viewByItem: boolean;
+  recordCount: number;
+  summary?: StockRegisterSummary;
+  /** The state the list is narrowed to ("" = every state). */
+  selectedState: string;
+  /** Click a chip to show only that state; click it again (or the total) to show every state. */
+  onSelectState: (state: string) => void;
+}) {
   if (!viewByItem) {
     return (
       <p className="text-sm text-gray-700">
@@ -140,29 +148,79 @@ function StockCountSummary({ viewByItem, recordCount, summary }: { viewByItem: b
   }
   if (!summary) return null;
   const counts = new Map<string, number>(Object.entries(summary.states ?? {}).filter(([, n]) => n > 0));
+  // The chosen state stays as a chip (at 0) when other filters leave none, so it can still be clicked off.
+  if (selectedState && selectedState !== "NeedsReview" && !counts.has(selectedState)) counts.set(selectedState, 0);
   const review = summary.needsReview ?? 0;
   const ordered = [
     ...STOCK_STATE_ORDER.filter((s) => counts.has(s)),
     ...[...counts.keys()].filter((s) => !(STOCK_STATE_ORDER as readonly string[]).includes(s)),
   ];
+  const chip = (state: string, label: string, count: number, className: string) => {
+    const active = selectedState === state;
+    return (
+      <button
+        key={state}
+        type="button"
+        onClick={() => onSelectState(active ? "" : state)}
+        title={active ? "Show every status" : `Show only ${label}`}
+        className={cn(
+          "px-2 py-0.5 rounded-full border text-xs transition hover:shadow-sm",
+          className,
+          active && "ring-2 ring-offset-1 ring-[#b08d28] font-semibold",
+          selectedState && !active && "opacity-60 hover:opacity-100",
+        )}
+      >
+        {label} {count.toLocaleString("en-IN")}
+      </button>
+    );
+  };
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-      <span className="font-semibold text-gray-800">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
+      <button
+        type="button"
+        onClick={() => onSelectState("")}
+        className={cn("font-semibold text-gray-800", selectedState && "underline decoration-dotted hover:text-[#b08d28]")}
+        title={selectedState ? "Show every status" : undefined}
+      >
         {summary.total.toLocaleString("en-IN")} items &amp; bulk batches
+      </button>
+      {ordered.map((s) => chip(s, stockStateLabel(s), counts.get(s) ?? 0, stockStateClass(s)))}
+      {(review > 0 || selectedState === "NeedsReview") &&
+        chip("NeedsReview", "Needs review", review, "bg-amber-50 text-amber-800 border-amber-200")}
+      <span className="text-xs text-gray-500">
+        {selectedState ? "Click the chip again to show every status" : "Click a status to show only those items"}
       </span>
-      {ordered.map((s) => (
-        <span key={s} className={`px-2 py-0.5 rounded-full border text-xs ${stockStateClass(s)}`}>
-          {stockStateLabel(s)} {(counts.get(s) ?? 0).toLocaleString("en-IN")}
-        </span>
-      ))}
-      {review > 0 && (
-        <span className="px-2 py-0.5 rounded-full border text-xs bg-amber-50 text-amber-800 border-amber-200">
-          Needs review {review.toLocaleString("en-IN")}
-        </span>
-      )}
     </div>
   );
 }
+
+/** Table column groups the user may hide (Item, Status and Actions are always shown). */
+const OPTIONAL_COLUMN_GROUPS = [
+  { key: "weight", label: "Weight", hint: "Qty, gross / net / pure, stone and diamond weight" },
+  { key: "stones", label: "Stone / Diamond", hint: "Stone name, diamond clarity, colour, cut, shape, purity" },
+  { key: "sale", label: "Sale", hint: "Sale price, pricing model, sale making charge and discounts" },
+  { key: "purchase", label: "Purchase", hint: "Purchase rates, purchase making charge, vendor" },
+  { key: "entry", label: "Entry", hint: "Mode, In / Out, HSN, created date and by, remarks" },
+] as const;
+
+/** A field worth showing: not empty and not zero (so cells list only what the item has). */
+function hasValue(v: unknown): boolean {
+  if (v === null || v === undefined) return false;
+  const text = String(v).trim();
+  return text !== "" && text !== "0" && Number(text) !== 0;
+}
+
+/** One "label  value" line inside a grouped cell. */
+function KV({ label, children, strong }: { label: string; children: React.ReactNode; strong?: boolean }) {
+  return (
+    <div className="flex justify-between gap-3 whitespace-nowrap">
+      <span className="text-gray-500">{label}</span>
+      <span className={strong ? "font-semibold text-gray-900" : "font-medium text-gray-800"}>{children}</span>
+    </div>
+  );
+}
+
+const MUTED_DASH = <span className="text-gray-400">—</span>;
 
 function describeStockRecord(r: StockRecordFields, isEarliest: boolean, complete: boolean): { label: string; className: string } {
   const type = String(r.stockEntryType ?? "").toUpperCase();
@@ -197,6 +255,11 @@ export const Stock = () => {
   const [filterCategory, setFilterCategory] = usePersistedState<string>("stock_filterCategory", "");
   const [fromDate, setFromDate] = usePersistedState<string | null>("stock_fromDate", null);
   const [toDate, setToDate] = usePersistedState<string | null>("stock_toDate", null);
+  // One-row-per-item view only: the status chip clicked above the list ("" = every status).
+  const [filterStockState, setFilterStockState] = usePersistedState<string>("stock_filterStockState", "");
+  // Table column groups the user has hidden (Item, Status and Actions are always shown).
+  const [hiddenColumns, setHiddenColumns] = usePersistedState<string[]>("stock_hiddenColumns", []);
+  const [showColumnPicker, setShowColumnPicker] = useState(false);
   const [page, setPage] = usePersistedState<number>("stock_page", 1);
   const [pageSize, setPageSize] = usePersistedState<number>("stock_pageSize", 10);
 
@@ -260,6 +323,7 @@ export const Stock = () => {
     itemName: textFilters.itemName || undefined,
     category: textFilters.category || undefined,
     entryType: filterEntryType.trim() || undefined,
+    stockState: filterStockState || undefined,
     page,
     pageSize,
   }, viewByItem);
@@ -490,18 +554,52 @@ export const Stock = () => {
     });
   };
 
+  // Exports exactly what the list shows: the same view and filters, every page (not just the one on screen).
   const handleExport = () => {
-    exportMutation.mutate(undefined, {
-      onSuccess: (url) => {
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = "stock-entries-export.xlsx";
-        link.click();
-        toast.success("Export downloaded successfully");
+    const shopName = filterShopId !== undefined ? shopNameById.get(Number(filterShopId)) ?? `Shop${filterShopId}` : "";
+    const fileName = [
+      "Stock",
+      shopName,
+      filterMetal,
+      viewByItem && filterStockState ? stockStateLabel(filterStockState) : "",
+      viewByItem ? "" : "AllRows",
+      format(new Date(), "yyyy-MM-dd"),
+    ]
+      .filter(Boolean)
+      .map((part) => part.replace(/[^A-Za-z0-9-]+/g, ""))
+      .filter(Boolean)
+      .join("_") + ".xlsx";
+
+    exportMutation.mutate(
+      {
+        view: viewByItem ? "item" : "all",
+        shopId: filterShopId,
+        metal: filterMetal || undefined,
+        fromDate: fromDate || undefined,
+        toDate: toDate || undefined,
+        tagNumber: filterTagNumber.trim() || undefined,
+        itemName: filterItemName.trim() || undefined,
+        category: filterCategory.trim() || undefined,
+        entryType: filterEntryType.trim() || undefined,
+        stockState: viewByItem ? filterStockState || undefined : undefined,
       },
-      onError: () => toast.error("Failed to export data"),
-    });
+      {
+        onSuccess: (url) => {
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = fileName;
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 10_000);
+          toast.success(`Exported ${totalCount.toLocaleString("en-IN")} ${viewByItem ? "items" : "rows"} to ${fileName}`);
+        },
+        onError: (e: any) =>
+          toast.error(e?.response?.status === 404 ? "Nothing to export: no stock matches these filters." : "Failed to export data"),
+      },
+    );
   };
+
+  const toggleColumnGroup = (key: string) =>
+    setHiddenColumns((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -535,10 +633,12 @@ export const Stock = () => {
     setFilterCategory("");
     setFromDate(null);
     setToDate(null);
+    setFilterStockState("");
     setPage(1);
   };
 
   const hasActiveFilters =
+    (viewByItem && filterStockState !== "") ||
     filterShopId !== undefined ||
     filterMetal !== "" ||
     filterEntryType !== "" ||
@@ -548,6 +648,212 @@ export const Stock = () => {
     filterCategory !== "" ||
     fromDate !== null ||
     toDate !== null;
+
+  // Table columns: related fields stacked in one cell, only the filled ones; optional groups can be hidden by the user.
+  const shopLabel = (shopId?: number | null) => shopNameById.get(Number(shopId)) ?? (shopId ? `Shop ${shopId}` : "—");
+  const allTableColumns = [
+    {
+      key: "item",
+      label: "Item",
+      render: (r: any) => {
+        const imageUrl = imageBlobs[r.itemId];
+        const hasValidImage = imageUrl && imageUrl !== logo;
+        const containerClass = "w-16 h-16 sm:w-20 sm:h-20 shrink-0 rounded-lg overflow-hidden bg-gray-50 flex items-center justify-center p-1 border border-gray-100";
+        const thumbnail = hasValidImage || canManageImages ? (
+          <button
+            type="button"
+            onClick={() => openImageModal(r)}
+            className={`${containerClass} hover:ring-2 hover:ring-indigo-400 hover:border-indigo-300 transition cursor-pointer`}
+            title={canManageImages ? "Manage images" : "View images"}
+          >
+            <img
+              src={imageUrl || logo}
+              alt={r.itemName}
+              className={hasValidImage ? "w-full h-full object-cover rounded-md" : "w-full h-full object-contain rounded-md opacity-50"}
+              onError={(e) => {
+                (e.target as HTMLImageElement).src = logo;
+              }}
+            />
+          </button>
+        ) : (
+          <div className={`${containerClass} opacity-80 cursor-default`}>
+            <img src={logo} alt="No image" className="w-full h-full object-contain rounded-md opacity-50" />
+          </div>
+        );
+        const subLine = [r.category, r.brand].filter((v) => hasValue(v)).join(" · ");
+        return (
+          <div className="flex items-start gap-3 min-w-[260px]">
+            {thumbnail}
+            <div className="flex flex-col gap-0.5 min-w-0 text-xs">
+              <span className="font-mono font-bold text-sm text-gray-900">{r.tagNumber || "—"}</span>
+              <span className="font-medium text-gray-900 text-sm leading-tight line-clamp-2" title={r.itemName}>{r.itemName || "—"}</span>
+              {subLine && <span className="text-gray-500">{subLine}</span>}
+              <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                {r.metal && (
+                  <span className="px-1.5 py-0.5 rounded text-[11px] font-medium bg-indigo-100 text-indigo-800">{r.metal}</span>
+                )}
+                {hasValue(r.caratOrKT) && <span className="text-gray-700 font-medium">{r.caratOrKT}</span>}
+                {hasValue(r.purityPercent) && <span className="text-gray-500">· {r.purityPercent}%</span>}
+              </div>
+              {hasValue(r.huid) && (
+                <span className="text-gray-500">HUID <span className="font-mono text-gray-800">{r.huid}</span></span>
+              )}
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      key: "status",
+      label: viewByItem ? "Status" : "Record",
+      render: (r: StockRecordFields) => {
+        let badge: React.ReactNode;
+        if (r.itemView) badge = <ItemViewRecord v={r.itemView} />;
+        else {
+          const stats = itemRowStats.get(r.itemId);
+          const kind = describeStockRecord(r, stats?.earliestId === r.id, listIsComplete);
+          badge = (
+            <div className="flex flex-col items-start gap-1 whitespace-nowrap">
+              <span className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold ${kind.className}`}>{kind.label}</span>
+              {stats && stats.count > 1 && (
+                <span className="text-[11px] text-muted-foreground">
+                  {stats.count} rows for this item{listIsComplete ? "" : " (in this filter)"}
+                </span>
+              )}
+            </div>
+          );
+        }
+        return (
+          <div className="flex flex-col items-start gap-1.5">
+            {badge}
+            <span className="text-xs text-gray-600 whitespace-nowrap">{shopLabel(r.shopId)}</span>
+          </div>
+        );
+      },
+    },
+    {
+      key: "weight",
+      label: "Weight",
+      render: (r: any) => (
+        <div className="flex flex-col gap-0.5 text-xs min-w-[130px]">
+          <KV label="Qty" strong>{r.quantity ?? 0}</KV>
+          <KV label="Gross">{formatWeight(r.grossWeight)} g</KV>
+          <KV label="Net">{formatWeight(r.netWeight)} g</KV>
+          {hasValue(r.pureWeight) && <KV label="Pure">{formatWeight(r.pureWeight)} g</KV>}
+          {hasValue(r.stoneWeight) && <KV label="Stone">{formatWeight(r.stoneWeight)} g</KV>}
+          {hasValue(r.diamondWeight) && <KV label="Diamond">{formatWeight(r.diamondWeight)} g</KV>}
+          {hasValue(r.diamondCarat) && <KV label="Diamond">{formatWeight(r.diamondCarat)} ct</KV>}
+        </div>
+      ),
+    },
+    {
+      key: "stones",
+      label: "Stone / Diamond",
+      render: (r: any) => {
+        const diamond = [
+          ["Clarity", r.clarity],
+          ["Colour", r.color],
+          ["Cut", r.cut],
+          ["Shape", r.shape],
+          ["Purity", r.dPurityId],
+        ].filter(([, v]) => hasValue(v));
+        if (!hasValue(r.stoneName) && diamond.length === 0) return MUTED_DASH;
+        return (
+          <div className="flex flex-col gap-0.5 text-xs min-w-[120px]">
+            {hasValue(r.stoneName) && <KV label="Stone">{r.stoneName}</KV>}
+            {diamond.map(([label, v]) => <KV key={label} label={label}>{v}</KV>)}
+          </div>
+        );
+      },
+    },
+    {
+      key: "sale",
+      label: "Sale",
+      render: (r: any) => (
+        <div className="flex flex-col gap-0.5 text-xs min-w-[150px]">
+          <span className="font-semibold text-green-700 text-sm whitespace-nowrap">₹{r.salePrice ?? 0}</span>
+          {hasValue(r.pricingModel) && <KV label="Model">{r.pricingModel}</KV>}
+          {hasValue(r.saleMakingCharge) && (
+            <KV label="Making">{r.saleMakingCharge}{r.saleMakingChargeType ? ` ${r.saleMakingChargeType}` : ""}</KV>
+          )}
+          {hasValue(r.saleDiscountOnMaking) && (
+            <KV label="Disc. on making">{r.saleDiscountOnMaking}{r.saleDiscountType ? ` ${r.saleDiscountType}` : ""}</KV>
+          )}
+          {hasValue(r.saleDiamondDiscount) && (
+            <KV label="Diamond disc.">{r.saleDiamondDiscount}{r.saleDiamondDiscountType ? ` ${r.saleDiamondDiscountType}` : ""}</KV>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: "purchase",
+      label: "Purchase",
+      render: (r: any) => {
+        const vendor = vendorMap.get(r.vendorId);
+        return (
+          <div className="flex flex-col gap-0.5 text-xs min-w-[150px]">
+            {hasValue(r.purchaseGoldRate) && <KV label="Gold rate">₹{r.purchaseGoldRate}</KV>}
+            {hasValue(r.purchaseDiamondRate) && <KV label="Diamond rate">₹{r.purchaseDiamondRate}</KV>}
+            {hasValue(r.purchaseStonePrice) && <KV label="Stone price">₹{r.purchaseStonePrice}</KV>}
+            {hasValue(r.purchaseMakingCharge) && (
+              <KV label="Making">{r.purchaseMakingCharge}{r.purchaseMakingChargeType ? ` (${r.purchaseMakingChargeType})` : ""}</KV>
+            )}
+            {vendor ? (
+              <div className="mt-0.5 leading-tight whitespace-nowrap">
+                <div className="font-medium text-gray-900">{vendor.name}</div>
+                {vendor.phone && <div className="text-gray-500">{vendor.phone}</div>}
+              </div>
+            ) : (
+              !hasValue(r.purchaseGoldRate) && !hasValue(r.purchaseDiamondRate) && !hasValue(r.purchaseStonePrice) &&
+              !hasValue(r.purchaseMakingCharge) && MUTED_DASH
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      key: "entry",
+      label: "Entry",
+      render: (r: any) => (
+        <div className="flex flex-col items-start gap-1 text-xs min-w-[140px]">
+          <div className="flex flex-wrap gap-1">
+            {r.modeOfStock && (
+              <span
+                className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                  r.modeOfStock.toUpperCase().includes("PURCHASE")
+                    ? "bg-green-100 text-green-800"
+                    : r.modeOfStock.toUpperCase().includes("TRANSFER")
+                      ? "bg-blue-100 text-blue-800"
+                      : "bg-gray-100 text-gray-800"
+                }`}
+              >
+                {r.modeOfStock}
+              </span>
+            )}
+            {r.stockEntryType && (
+              <span
+                className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                  r.stockEntryType.toUpperCase().includes("IN") ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"
+                }`}
+              >
+                {r.stockEntryType}
+              </span>
+            )}
+          </div>
+          {hasValue(r.hsnCode) && <span className="text-gray-600">HSN <span className="font-medium text-gray-800">{r.hsnCode}</span></span>}
+          <span className="text-gray-800 whitespace-nowrap">
+            {format(new Date(r.createDate), "dd MMM yyyy")}{" "}
+            <span className="text-gray-500">{format(new Date(r.createDate), "hh:mm a")}</span>
+          </span>
+          {r.createdBy && <span className="text-gray-500 whitespace-nowrap">by {r.createdBy}</span>}
+          {r.remarks && (
+            <span className="line-clamp-2 max-w-[200px] italic text-gray-600" title={r.remarks}>{r.remarks}</span>
+          )}
+        </div>
+      ),
+    },
+  ];
+  const tableColumns = allTableColumns.filter((c) => !hiddenColumns.includes(c.key));
 
   return (
     <div className="space-y-6 p-4 sm:p-6 max-w-full overflow-x-hidden">
@@ -619,10 +925,32 @@ export const Stock = () => {
             <span className="hidden sm:inline">Template</span>
           </Button>
 
-          <Button variant="outline" onClick={handleExport} size="sm" className="shrink-0 h-10">
-            <Download className="w-4 h-4 sm:mr-2" />
-            <span className="hidden sm:inline">Export</span>
+          <Button
+            variant="outline"
+            onClick={handleExport}
+            size="sm"
+            className="shrink-0 h-10"
+            disabled={exportMutation.isPending || isLoading || stockEntriesFailed || totalCount === 0}
+            title={`Download the ${totalCount.toLocaleString("en-IN")} ${viewByItem ? "items" : "rows"} matching the filters (all pages) as Excel`}
+          >
+            {exportMutation.isPending ? <Loader2 className="w-4 h-4 sm:mr-2 animate-spin" /> : <Download className="w-4 h-4 sm:mr-2" />}
+            <span className="hidden sm:inline">
+              Export{!isLoading && !stockEntriesFailed ? ` ${totalCount.toLocaleString("en-IN")}` : ""}
+            </span>
           </Button>
+
+          {viewMode === "table" && (
+            <Button
+              variant={showColumnPicker ? "default" : "outline"}
+              onClick={() => setShowColumnPicker((v) => !v)}
+              size="sm"
+              className="shrink-0 h-10"
+              title="Show or hide column groups"
+            >
+              <Columns3 className="w-4 h-4 sm:mr-2" />
+              <span className="hidden sm:inline">Columns{hiddenColumns.length > 0 ? ` (${hiddenColumns.length} hidden)` : ""}</span>
+            </Button>
+          )}
 
           <input
             ref={fileInputRef}
@@ -809,7 +1137,45 @@ export const Stock = () => {
 
       {/* What is counted: the same lines as the list below, after every filter */}
       {!isLoading && !stockEntriesFailed && (
-        <StockCountSummary viewByItem={viewByItem} recordCount={filteredAndSortedData.length} summary={itemsQuery.data?.summary} />
+        <StockCountSummary
+          viewByItem={viewByItem}
+          recordCount={filteredAndSortedData.length}
+          summary={itemsQuery.data?.summary}
+          selectedState={filterStockState}
+          onSelectState={(s) => { setFilterStockState(s); setPage(1); }}
+        />
+      )}
+
+      {/* Column groups: shown or hidden per user (remembered in this browser) */}
+      {viewMode === "table" && showColumnPicker && (
+        <div className="flex flex-wrap items-center gap-2 bg-white p-3 rounded-lg border border-gray-100 shadow-sm text-sm">
+          <span className="text-gray-600 font-medium mr-1">Show columns:</span>
+          <span className="px-2.5 py-1 rounded-full border text-xs bg-gray-100 text-gray-500 cursor-default" title="Always shown">
+            Item · Status · Actions
+          </span>
+          {OPTIONAL_COLUMN_GROUPS.map((g) => {
+            const visible = !hiddenColumns.includes(g.key);
+            return (
+              <button
+                key={g.key}
+                type="button"
+                onClick={() => toggleColumnGroup(g.key)}
+                title={g.hint}
+                className={cn(
+                  "px-2.5 py-1 rounded-full border text-xs transition",
+                  visible ? "bg-[#b08d28] text-white border-[#b08d28]" : "bg-white text-gray-500 border-gray-300 line-through",
+                )}
+              >
+                {g.label}
+              </button>
+            );
+          })}
+          {hiddenColumns.length > 0 && (
+            <button type="button" className="text-xs underline text-gray-600 ml-1" onClick={() => setHiddenColumns([])}>
+              Show all
+            </button>
+          )}
+        </div>
       )}
 
       {/* Content Views */}
@@ -838,349 +1204,7 @@ export const Stock = () => {
           /* --- TABLE VIEW --- */
           <div className="w-full bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
             <CommonTable
-              columns={[
-                {
-                  key: "image",
-                  label: "Item Image",
-                  render: (r: any) => {
-                    const imageUrl = imageBlobs[r.itemId];
-                    const hasValidImage = imageUrl && imageUrl !== logo;
-                    const containerClass = "w-20 h-20 sm:w-24 sm:h-24 rounded-lg overflow-hidden bg-gray-50 flex items-center justify-center p-1 border border-gray-100";
-
-                    if (hasValidImage || canManageImages) {
-                      return (
-                        <button
-                          type="button"
-                          onClick={() => openImageModal(r)}
-                          className={`${containerClass} hover:ring-2 hover:ring-indigo-400 hover:border-indigo-300 transition cursor-pointer`}
-                          title={canManageImages ? "Manage images" : "View images"}
-                        >
-                          <img
-                            src={imageUrl || logo}
-                            alt={r.itemName}
-                            className={hasValidImage ? "w-full h-full object-cover rounded-md" : "w-full h-full object-contain rounded-md opacity-50"}
-                            onError={(e) => {
-                              (e.target as HTMLImageElement).src = logo;
-                            }}
-                          />
-                        </button>
-                      );
-                    }
-                    return (
-                      <div className={`${containerClass} opacity-80 cursor-default`}>
-                        <img
-                          src={logo}
-                          alt="No image"
-                          className="w-full h-full object-contain rounded-md opacity-50"
-                        />
-                      </div>
-                    );
-                  },
-                },
-                {
-                  key: "tagNumber",
-                  label: "Tag Number",
-                  render: (r: any) => (
-                    <span className="font-semibold">{r.tagNumber || "—"}</span>
-                  ),
-                },
-                {
-                  key: "record",
-                  label: viewByItem ? "Status" : "Record",
-                  render: (r: StockRecordFields) => {
-                    if (r.itemView) return <ItemViewRecord v={r.itemView} />;
-                    const stats = itemRowStats.get(r.itemId);
-                    const kind = describeStockRecord(r, stats?.earliestId === r.id, listIsComplete);
-                    return (
-                      <div className="flex flex-col items-start gap-1 whitespace-nowrap">
-                        <span className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold ${kind.className}`}>{kind.label}</span>
-                        {stats && stats.count > 1 && (
-                          <span className="text-[11px] text-muted-foreground">
-                            {stats.count} rows for this item{listIsComplete ? "" : " (in this filter)"}
-                          </span>
-                        )}
-                      </div>
-                    );
-                  },
-                },
-                {
-                  key: "shop",
-                  label: "Shop",
-                  render: (r: StockRecordFields) => (
-                    <span className="whitespace-nowrap">{shopNameById.get(Number(r.shopId)) ?? (r.shopId ? `Shop ${r.shopId}` : "—")}</span>
-                  ),
-                },
-                {
-                  key: "itemName",
-                  label: "Item Name",
-                  render: (r: any) => r.itemName,
-                },
-                {
-                  key: "metal",
-                  label: "Metal",
-                  render: (r: any) => (
-                    <span className="px-2 py-1 rounded text-xs font-medium bg-indigo-100 text-indigo-800">
-                      {r.metal}
-                    </span>
-                  ),
-                },
-                {
-                  key: "brand",
-                  label: "Brand",
-                  render: (r: any) => r.brand || "—",
-                },
-                {
-                  key: "category",
-                  label: "Category",
-                  render: (r: any) => r.category || "—",
-                },
-                {
-                  key: "modeOfStock",
-                  label: "Mode of Stock",
-                  render: (r: any) => (
-                    <span
-                      className={`px-3 py-1 rounded-full text-xs font-medium
-                      ${r.modeOfStock?.toUpperCase().includes("PURCHASE")
-                          ? "bg-green-100 text-green-800"
-                          : r.modeOfStock?.toUpperCase().includes("TRANSFER")
-                            ? "bg-blue-100 text-blue-800"
-                            : "bg-gray-100 text-gray-800"
-                        }`}
-                    >
-                      {r.modeOfStock}
-                    </span>
-                  ),
-                },
-                {
-                  key: "stockEntryType",
-                  label: "Entry Type",
-                  render: (r: any) => (
-                    <span
-                      className={`px-3 py-1 rounded-full text-xs font-medium
-                      ${r.stockEntryType?.toUpperCase().includes("IN")
-                          ? "bg-emerald-100 text-emerald-800"
-                          : "bg-red-100 text-red-800"
-                        }`}
-                    >
-                      {r.stockEntryType}
-                    </span>
-                  ),
-                },
-                {
-                  key: "quantity",
-                  label: "Qty",
-                  render: (r: any) => <span className="font-semibold">{r.quantity}</span>,
-                },
-                {
-                  key: "caratOrKT",
-                  label: "KT",
-                  render: (r: any) => r.caratOrKT || "—",
-                },
-                {
-                  key: "purityPercent",
-                  label: "Purity %",
-                  render: (r: any) => (r.purityPercent ? `${r.purityPercent}%` : "—"),
-                },
-                {
-                  key: "grossWeight",
-                  label: "Gross Wt (g)",
-                  render: (r: any) => formatWeight(r.grossWeight),
-                },
-                {
-                  key: "stoneWeight",
-                  label: "Stone Wt (g)",
-                  render: (r: any) => formatWeight(r.stoneWeight),
-                },
-                {
-                  key: "diamondWeight",
-                  label: "Diamond Wt (g)",
-                  render: (r: any) => formatWeight(r.diamondWeight),
-                },
-                {
-                  key: "diamondWeightCarat",
-                  label: "Diamond Wt (ct)",
-                  render: (r: any) => `${formatWeight(r.diamondCarat)}  ct`,
-                },
-                {
-                  key: "netWeight",
-                  label: "Net Wt (g)",
-                  render: (r: any) => formatWeight(r.netWeight),
-                },
-                {
-                  key: "saleMakingCharge",
-                  label: "S. Making Charge",
-                  render: (r: any) => (
-                    <span className="font-medium whitespace-nowrap">
-                      {(r.saleMakingCharge && r.saleMakingCharge !== 0 && r.saleMakingCharge !== "0") ? r.saleMakingCharge : ""}
-                    </span>
-                  ),
-                },
-                {
-                  key: "saleMakingChargeType",
-                  label: "S. Charge Type",
-                  render: (r: any) => (
-                    <span className="whitespace-nowrap">
-                      {r.saleMakingChargeType || ""}
-                    </span>
-                  ),
-                },
-                {
-                  key: "saleDiscountOnMaking",
-                  label: "S. Disc. On Making",
-                  render: (r: any) => (
-                    <span className="font-medium whitespace-nowrap">
-                      {(r.saleDiscountOnMaking && r.saleDiscountOnMaking !== 0 && r.saleDiscountOnMaking !== "0") ? r.saleDiscountOnMaking : ""}
-                    </span>
-                  ),
-                },
-                {
-                  key: "saleDiscountType",
-                  label: "S. Discount Type",
-                  render: (r: any) => (
-                    <span className="whitespace-nowrap">
-                      {r.saleDiscountType || ""}
-                    </span>
-                  ),
-                },
-                {
-                  key: "saleDiamondDiscount",
-                  label: "S. Diamond Disc.",
-                  render: (r: any) => (
-                    <span className="font-medium whitespace-nowrap">
-                      {(r.saleDiamondDiscount && r.saleDiamondDiscount !== 0 && r.saleDiamondDiscount !== "0") ? r.saleDiamondDiscount : ""}
-                    </span>
-                  ),
-                },
-                {
-                  key: "saleDiamondDiscountType",
-                  label: "S. Dia Disc. Type",
-                  render: (r: any) => (
-                    <span className="whitespace-nowrap">
-                      {r.saleDiamondDiscountType || ""}
-                    </span>
-                  ),
-                },
-
-
-
-
-
-                {
-                  key: "pureWeight",
-                  label: "Pure Wt (g)",
-                  render: (r: any) => formatWeight(r.pureWeight),
-                },
-                {
-                  key: "stoneName",
-                  label: "Stone",
-                  render: (r: any) => r.stoneName || "—",
-                },
-                {
-                  key: "diamondDetails",
-                  label: "Diamond",
-                  render: (r: any) => (
-                    <div className="text-[11px] leading-4 space-y-0.5 text-muted-foreground whitespace-nowrap">
-                      <div><span className="font-medium text-foreground">Clarity:</span> {r.clarity || "—"}</div>
-                      <div><span className="font-medium text-foreground">Color:</span> {r.color || "—"}</div>
-                      <div><span className="font-medium text-foreground">Cut:</span> {r.cut || "—"}</div>
-                      <div><span className="font-medium text-foreground">Shape:</span> {r.shape || "—"}</div>
-                      <div><span className="font-medium text-foreground">Purity:</span> {r.dPurityId || "—"}</div>
-                    </div>
-                  ),
-                },
-                {
-                  key: "purchaseRates",
-                  label: "P.Rates",
-                  render: (r: any) => (
-                    <div className="flex flex-col gap-1 text-[11px] whitespace-nowrap">
-                      {r.purchaseGoldRate !== 0 && (
-                        <span className="flex justify-between gap-3 rounded bg-amber-50 px-2 py-0.5 text-amber-800 border border-amber-100">
-                          Gold <b>₹{r.purchaseGoldRate ?? 0}</b>
-                        </span>
-                      )}
-                      {r.purchaseDiamondRate !== 0 && (
-                        <span className="flex justify-between gap-3 rounded bg-sky-50 px-2 py-0.5 text-sky-800 border border-sky-100">
-                          Diamond <b>₹{r.purchaseDiamondRate ?? 0}</b>
-                        </span>
-                      )}
-                      {r.purchaseStonePrice !== 0 && (
-                        <span className="flex justify-between gap-3 rounded bg-gray-100 px-2 py-0.5 text-gray-700 border border-gray-200">
-                          Stone <b>₹{r.purchaseStonePrice ?? 0}</b>
-                        </span>
-                      )}
-                    </div>
-                  ),
-                },
-                {
-                  key: "purchaseMakingCharge",
-                  label: "P.Making Charge",
-                  render: (r: any) => (
-                    <span className="font-medium whitespace-nowrap">
-                      {r.purchaseMakingCharge} ({r.purchaseMakingChargeType})
-                    </span>
-                  ),
-                },
-                {
-                  key: "pricingModel",
-                  label: "Pricing Model",
-                  render: (r: any) => <span className="font-medium">{r.pricingModel}</span>,
-                },
-                {
-                  key: "salePrice",
-                  label: "Sale Price",
-                  render: (r: any) => <span className="font-medium text-green-700">₹{r.salePrice}</span>,
-                },
-                {
-                  key: "hsnCode",
-                  label: "HSN",
-                  render: (r: any) => <span className="font-medium">{r.hsnCode || "—"}</span>,
-                },
-                {
-                  key: "HUID code",
-                  label: "HUID",
-                  render: (r: any) => <span className="font-medium">{r.huid || "—"}</span>,
-                },
-                {
-                  key: "remarks",
-                  label: "Remarks",
-                  render: (r: any) => (
-                      <span className="line-clamp-2 max-w-[200px]" title={r.remarks}>{r.remarks || "—"}</span>
-                  ),
-                },
-                {
-                  key: "vendor",
-                  label: "Vendor",
-                  render: (r: any) => {
-                    const vendor = vendorMap.get(r.vendorId);
-                    if (!vendor) return <span className="text-muted-foreground">—</span>;
-                    return (
-                      <div className="leading-tight whitespace-nowrap">
-                        <div className="font-medium">{vendor.name}</div>
-                        <div className="text-xs text-gray-500">{vendor.phone}</div>
-                      </div>
-                    );
-                  },
-                },
-                {
-                  key: "createdBy",
-                  label: "Created By",
-                  render: (r: any) => <span className="whitespace-nowrap">{r.createdBy || "—"}</span>,
-                },
-                {
-                  key: "createDate",
-                  label: "Created",
-                  render: (r: any) => (
-                    <div className="flex flex-col gap-0.5 text-[11px] text-muted-foreground whitespace-nowrap">
-                      <span className="text-foreground font-medium">
-                        {format(new Date(r.createDate), "dd MMM yyyy")}
-                      </span>
-                      <span className="text-gray-500">
-                        {format(new Date(r.createDate), "hh:mm a")}
-                      </span>
-                    </div>
-                  ),
-                },
-              ]}
+              columns={tableColumns}
               data={paginatedData}
               loading={isLoading}
               actions={[

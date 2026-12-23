@@ -299,6 +299,8 @@ export interface StockItemsPageParams extends StockEntriesFilter {
     itemName?: string;
     category?: string;
     entryType?: string;
+    /** One stock state (e.g. "Available"), or "NeedsReview"; the summary still counts every state. */
+    stockState?: string;
 }
 
 export interface StockRegisterSummary {
@@ -601,10 +603,15 @@ export const useDeletePendingStock = () => {
 };
 
 // 7. Export (returns blob URL)
+/** What the export lists: `view` "item" = One row per item (every page), "all" = All rows; the rest are the screen's filters. */
+export interface StockExportParams extends Omit<StockItemsPageParams, 'page' | 'pageSize'> {
+    view: 'item' | 'all';
+}
+
 export const useStockEntryExport = () => {
-    return useMutation<string, Error, void>({
-        mutationFn: async () => {
-            const { data } = await api.get('/StockEntry/export', { responseType: 'blob' });
+    return useMutation<string, Error, StockExportParams>({
+        mutationFn: async (params) => {
+            const { data } = await api.get('/StockEntry/export', { params, responseType: 'blob' });
             const url = URL.createObjectURL(data);
             return url;
         },
