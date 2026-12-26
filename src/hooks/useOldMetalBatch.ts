@@ -72,6 +72,14 @@ export interface CorrectFineMetalRequest {
     reason: string;
 }
 
+export interface AddFineMetalOpeningRequest {
+    clientRequestId: string;
+    shopId: number;
+    metalType: string;
+    weight: number;
+    note?: string | null;
+}
+
 export interface FineMetalChangeResult {
     itemId: number;
     weight: number;
@@ -226,6 +234,8 @@ const useFineMetalMutation = <TVars,>(path: string) => {
 export const useTakeOutFineMetal = () => useFineMetalMutation<TakeOutFineMetalRequest>("use");
 /** Admin: sets the right weight, with a reason. */
 export const useCorrectFineMetal = () => useFineMetalMutation<CorrectFineMetalRequest>("correct");
+/** Admin: the fine metal a shop already had, once per shop and metal. */
+export const useAddFineMetalOpening = () => useFineMetalMutation<AddFineMetalOpeningRequest>("opening");
 
 export const useOldMetalBatches = (filters: OldMetalBatchListFilters) =>
     useQuery<OldMetalBatchListResult>({

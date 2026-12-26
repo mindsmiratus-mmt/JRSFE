@@ -159,7 +159,7 @@ export const OldMetalRegister = () => {
                     ))}
                 </div>
 
-                <FineMetalCards rows={fineMetal} onHistory={setHistoryItemId} />
+                <FineMetalCards rows={fineMetal} shops={shops} shopId={filters.shopId} onHistory={setHistoryItemId} />
 
                 {/* Metal in the shop now (selected shop, or all shops this user can see). */}
                 <div>
