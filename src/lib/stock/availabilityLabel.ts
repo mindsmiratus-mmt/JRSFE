@@ -12,6 +12,9 @@ export const STOCK_STATE_ORDER = [
   "OutOnChallan",
   "OnHold",
   "PermanentlyIssued",
+  "AtRefinery",
+  "Melted",
+  "FineMetal",
   "PendingSaleApproval",
   "NotInStore",
   "Sold",
@@ -27,6 +30,9 @@ export function stockStateLabel(state?: string | null): string {
     case "OutOnChallan": return "Out on Challan";
     case "OnHold": return "On Hold (damaged return)";
     case "PermanentlyIssued": return "Permanently issued (gift / own use)";
+    case "AtRefinery": return "At refinery (melting)";
+    case "Melted": return "Melted";
+    case "FineMetal": return "Fine metal (by weight)";
     case "Sold": return "Sold";
     case "PendingSaleApproval": return "Pending Sale Approval";
     case "NotInStore": return "Not in store (qty 0)";
@@ -47,6 +53,9 @@ export function stockStateClass(state?: string | null): string {
     case "OutOnChallan": return "bg-violet-50 text-violet-700 border-violet-200";
     case "OnHold": return "bg-red-50 text-red-700 border-red-200";
     case "PendingSaleApproval": return "bg-amber-50 text-amber-800 border-amber-200";
+    case "AtRefinery": return "bg-orange-50 text-orange-800 border-orange-200";
+    case "FineMetal": return "bg-yellow-50 text-yellow-800 border-yellow-300";
+    case "Melted":
     case "PermanentlyIssued":
     case "Sold": return "bg-gray-100 text-gray-700 border-gray-200";
     default: return "bg-gray-50 text-gray-600 border-gray-200";

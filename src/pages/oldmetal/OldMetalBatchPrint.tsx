@@ -6,7 +6,7 @@ import { useParams } from "react-router-dom";
 import { Loader2, Printer, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { grams, oldMetalError } from "@/hooks/useOldMetal";
-import { BATCH_KIND_LABEL, useOldMetalBatch, type OldMetalBatchDetail } from "@/hooks/useOldMetalBatch";
+import { useOldMetalBatch, type OldMetalBatchDetail } from "@/hooks/useOldMetalBatch";
 
 type Paper = "A4" | "A5";
 const day = (s?: string | null) => (s ? new Date(s).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "");
@@ -27,7 +27,7 @@ const Copy = ({ d, label }: { d: OldMetalBatchDetail; label: string }) => (
         </header>
 
         <h1 className="text-center text-sm font-bold tracking-wide my-3">
-            OLD METAL DISPATCH NOTE
+            MELTING DISPATCH NOTE
             {d.status === "Cancelled" && <span className="ml-2 text-red-700">– CANCELLED</span>}
         </h1>
 
@@ -35,10 +35,10 @@ const Copy = ({ d, label }: { d: OldMetalBatchDetail; label: string }) => (
             <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5">
                 <dt className="text-gray-500">No.</dt><dd className="font-semibold">{d.batchNo}</dd>
                 <dt className="text-gray-500">Date</dt><dd>{day(d.sentDate)}</dd>
-                <dt className="text-gray-500">Purpose</dt><dd>{BATCH_KIND_LABEL[d.kind] ?? d.kind}</dd>
+                <dt className="text-gray-500">Purpose</dt><dd>Melting / refining</dd>
             </dl>
             <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5">
-                <dt className="text-gray-500">{d.kind === "Refine" ? "Refinery" : "Buyer"}</dt><dd className="font-semibold">{d.partyName}</dd>
+                <dt className="text-gray-500">Refinery / buyer</dt><dd className="font-semibold">{d.partyName}</dd>
                 <dt className="text-gray-500">Metal</dt><dd>{d.metalType}</dd>
             </dl>
         </div>
@@ -46,15 +46,15 @@ const Copy = ({ d, label }: { d: OldMetalBatchDetail; label: string }) => (
         <table className="w-full border-collapse">
             <thead>
                 <tr className="bg-gray-100">
-                    {["#", "Ref", "Purity"].map((h) => <th key={h} className="border border-gray-400 px-1.5 py-1 text-left">{h}</th>)}
+                    {["#", "Item", "Purity"].map((h) => <th key={h} className="border border-gray-400 px-1.5 py-1 text-left">{h}</th>)}
                     {["Gross wt", "Fine wt"].map((h) => <th key={h} className="border border-gray-400 px-1.5 py-1 text-right">{h}</th>)}
                 </tr>
             </thead>
             <tbody>
                 {d.lines.map((l, i) => (
-                    <tr key={l.purchaseId}>
+                    <tr key={l.id}>
                         <td className="border border-gray-400 px-1.5 py-1">{i + 1}</td>
-                        <td className="border border-gray-400 px-1.5 py-1">{l.purchaseNo}</td>
+                        <td className="border border-gray-400 px-1.5 py-1">{l.itemId ? `${l.tagNumber} · ${l.itemName}` : `Old metal ${l.purchaseNo}`}</td>
                         <td className="border border-gray-400 px-1.5 py-1">{l.purity ?? ""}</td>
                         <td className="border border-gray-400 px-1.5 py-1 text-right">{grams(l.grossWeight)}</td>
                         <td className="border border-gray-400 px-1.5 py-1 text-right">{grams(l.fineWeight)}</td>
@@ -70,7 +70,7 @@ const Copy = ({ d, label }: { d: OldMetalBatchDetail; label: string }) => (
 
         {d.notes && <p className="mt-2"><span className="font-semibold">Notes:</span> {d.notes}</p>}
         <p className="mt-2 text-[10px] text-gray-600 italic">
-            Fine weight is the shop's estimate (gross × purity). This note records the metal handed over; it is not a tax invoice.
+            Fine weight is the shop's estimate. This note records the metal handed over; it is not a tax invoice.
         </p>
 
         <div className="grid grid-cols-2 gap-10 mt-12 text-center">
@@ -89,7 +89,7 @@ export const OldMetalBatchPrintPage = () => {
     if (isLoading) return <div className="p-10 flex justify-center"><Loader2 className="h-6 w-6 animate-spin" /></div>;
     if (error || !d) return <div className="p-10 text-center text-red-600">{oldMetalError(error, "Batch not found.")}</div>;
 
-    const labels = both ? [d.kind === "Refine" ? "REFINERY COPY" : "BUYER COPY", "SHOP COPY"] : ["SHOP COPY"];
+    const labels = both ? ["REFINERY COPY", "SHOP COPY"] : ["SHOP COPY"];
 
     return (
         <div className="omb-print min-h-screen bg-gray-100 print:bg-white">

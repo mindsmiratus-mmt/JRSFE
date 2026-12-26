@@ -168,7 +168,7 @@ export const OldMetalDetailPage = () => {
 
                 {d.batches.length > 0 && (
                     <div className="bg-white border rounded-md p-4">
-                        <div className="font-semibold mb-2">Melt / sell batches</div>
+                        <div className="font-semibold mb-2">Melting batches</div>
                         <ul className="divide-y text-sm border rounded">
                             {d.batches.map((b) => (
                                 <li key={b.batchId} className="px-3 py-2 flex flex-wrap justify-between gap-2">

@@ -19,6 +19,9 @@ import {
     OLD_METAL_STATUS_CLASS, OLD_METAL_STATUS_LABEL, grams, oldMetalError, openOldMetalPrint, rupees, useOldMetalOnHand,
     useOldMetalRegister, type OldMetalRegisterFilters, type OldMetalRow,
 } from "@/hooks/useOldMetal";
+import { StockItemHistoryDrawer } from "@/components/stock/StockItemHistoryDrawer";
+import { useFineMetal } from "@/hooks/useOldMetalBatch";
+import { FineMetalCards } from "@/pages/oldmetal/FineMetalCards";
 import { OldMetalBatchList } from "./OldMetalBatches";
 
 const day = (s: string) => format(new Date(s), "dd MMM yyyy");
@@ -91,6 +94,9 @@ export const OldMetalRegister = () => {
     const [filters, setFilters] = useState<OldMetalRegisterFilters>({ ...firstFilters(), page: 1, pageSize: 25 });
     const { data, isLoading, isError, error } = useOldMetalRegister(filters);
     const { data: onHand = [] } = useOldMetalOnHand(filters.shopId);
+    // Fine metal received from melting.
+    const { data: fineMetal = [] } = useFineMetal(filters.shopId);
+    const [historyItemId, setHistoryItemId] = useState<number | null>(null);
     const apply = (next: OldMetalRegisterFilters) => setFilters({ ...next, page: 1, pageSize: filters.pageSize ?? 25 });
 
     const rows = data?.data ?? [];
@@ -146,17 +152,19 @@ export const OldMetalRegister = () => {
                 {picking && <NewPurchasePicker onClose={() => setPicking(false)} />}
 
                 <div className="flex rounded-md border overflow-hidden w-fit bg-white" role="tablist">
-                    {([["purchases", "Purchases"], ["batches", "Melt / sell batches"]] as const).map(([key, label]) => (
+                    {([["purchases", "Purchases"], ["batches", "Melting"]] as const).map(([key, label]) => (
                         <button key={key} type="button" role="tab" aria-selected={tab === key}
                             onClick={() => setSearchParams(key === "batches" ? { tab: "batches" } : {}, { replace: true })}
                             className={`px-4 py-2 text-sm ${tab === key ? "bg-gray-900 text-white" : "hover:bg-gray-50"}`}>{label}</button>
                     ))}
                 </div>
 
+                <FineMetalCards rows={fineMetal} onHistory={setHistoryItemId} />
+
                 {/* Metal in the shop now (selected shop, or all shops this user can see). */}
                 <div>
                     <div className="text-sm font-semibold text-gray-700 mb-2">
-                        In shop now{filters.shopId ? ` · ${shops.find((s) => s.id === filters.shopId)?.name ?? ""}` : ""}
+                        Customer old metal in shop now{filters.shopId ? ` · ${shops.find((s) => s.id === filters.shopId)?.name ?? ""}` : ""}
                     </div>
                     {onHand.length === 0
                         ? <p className="text-sm text-gray-500 bg-white border rounded-md p-3">No old metal in the shop.</p>
@@ -230,6 +238,7 @@ export const OldMetalRegister = () => {
                 </div>
                 </>)}
             </div>
+            <StockItemHistoryDrawer itemId={historyItemId} onClose={() => setHistoryItemId(null)} />
         </div>
     );
 };
